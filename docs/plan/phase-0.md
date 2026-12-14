@@ -43,4 +43,4 @@ Local run, 2026-12-15, Windows, Python 3.13.9, uv 0.9.24:
 
 Uncovered lines: `mutate.py` 97 and 100-101 (duplicate mutant and the syntax-error guard after a mutation); neither is reached by current operators. Kept as guards.
 
-Action versions in CI were checked against the latest releases on 2026-12-15: `actions/checkout` v7.0.1, `astral-sh/setup-uv` v10.4.2.
+Actions in CI are pinned to full commit SHAs (`actions/checkout` v7.0.1, `astral-sh/setup-uv` v10.4.2). The first push failed because setup-uv publishes no `v10` major tag; pinning by SHA fixed that and also stops a moved tag from changing what runs.
