@@ -1,0 +1,9 @@
+# Long-suite candidate.
+name = "black"
+url = "https://github.com/psf/black"
+branch = "main"
+source_dirs = ["src"]
+import_root = "src"
+test_dirs = ["tests"]
+extras = ["d"]
+timeout = 1800

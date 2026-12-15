@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites><testsuite name="pytest" errors="1" failures="2" skipped="2" tests="7" time="1.5">
+<testcase classname="tests.test_a" name="test_pass" time="0.10" />
+<testcase classname="tests.test_a" name="test_fail" time="0.20"><failure message="assert 1 == 2">boom</failure></testcase>
+<testcase classname="tests.test_a" name="test_skip" time="0.00"><skipped type="pytest.skip" message="nope" /></testcase>
+<testcase classname="tests.test_a" name="test_xfail" time="0.01"><skipped type="pytest.xfail" message="known" /></testcase>
+<testcase classname="tests.test_a" name="test_param[1-x]" time="0.30" />
+<testcase classname="tests.test_b" name="test_teardown" time="0.40" />
+<testcase classname="tests.test_b" name="test_teardown" time="0.05"><error message="teardown failed">x</error></testcase>
+<testcase classname="tests.test_c" name="test_xpass_strict" time="0.02"><failure message="[XPASS(strict)]" /></testcase>
+</testsuite></testsuites>
