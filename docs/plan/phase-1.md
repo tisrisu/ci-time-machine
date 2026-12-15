@@ -42,6 +42,7 @@ Checked on 2026-12-15 (Windows, Python 3.13, uv 0.9.24).
 | `pytest --cov` (network tests included) | 81 passed, 97.37% coverage (gate 90%) |
 | `python scripts/trace_scan.py`, plus the same words over new untracked files | 0 hits |
 | All `repos/*.toml` load through `load_config` | 8 of 8 |
+| CI run 49535763532 on the PR (ubuntu, Python 3.13.18) | green: 81 passed in 7.42 s, 97.37% coverage, trace scan 0 hits |
 | Task 7: screening, 8 candidates x 30 commits since 2023-12-15 | numbers in [docs/repos.md](../repos.md) |
 | Task 8: `ctm screen click --commits 6bdbea0d0000` | installed, Python 3.8, deps-only, 307 tests, 281 passed, 26 skipped, pass ratio 1.0, 6.7 s |
 
