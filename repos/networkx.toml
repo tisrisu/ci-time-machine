@@ -7,3 +7,4 @@ import_root = "."
 test_dirs = ["networkx"]
 extras = ["default", "test"]
 timeout = 1800
+select_by_coverage = true

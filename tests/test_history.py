@@ -1,7 +1,15 @@
 import subprocess
 from pathlib import Path
 
-from ctm.history import changed_lines, first_parent_commits, parse_diff, sample_evenly, worktree
+from ctm.history import (
+    Hunk,
+    changed_lines,
+    first_parent_commits,
+    line_kinds,
+    parse_diff,
+    sample_evenly,
+    worktree,
+)
 
 DIFF = """\
 diff --git a/src/pkg/core.py b/src/pkg/core.py
@@ -44,6 +52,17 @@ def test_parse_diff() -> None:
     assert parse_diff(DIFF) == {"src/pkg/core.py": {3, 11, 12}}
 
 
+def test_line_kinds() -> None:
+    assert line_kinds(DIFF) == {"src/pkg/core.py": {3: "modified", 11: "new", 12: "new"}}
+
+
+def test_hunk_kinds_mixed() -> None:
+    # Two old lines replaced by three: two modified, one new.
+    assert Hunk(5, 2, 5, 3).kinds() == {5: "modified", 6: "modified", 7: "new"}
+    assert Hunk(5, 3, 5, 1).kinds() == {5: "modified"}
+    assert Hunk(4, 0, 5, 2).kinds() == {5: "new", 6: "new"}
+
+
 def test_parse_empty() -> None:
     assert parse_diff("") == {}
 
@@ -71,8 +90,10 @@ def test_changed_lines_real_git(tmp_path: Path) -> None:
     git(tmp_path, "commit", "-qam", "two")
     commit = git(tmp_path, "rev-parse", "HEAD")
 
-    assert changed_lines(tmp_path, commit, parent) == {"src/pkg/a.py": {2, 4}}
-    assert changed_lines(tmp_path, commit, parent, ("tests",)) == {"tests/test_a.py": {1}}
+    assert changed_lines(tmp_path, commit, parent) == {"src/pkg/a.py": {2: "modified", 4: "new"}}
+    assert changed_lines(tmp_path, commit, parent, ("tests",)) == {
+        "tests/test_a.py": {1: "modified"}
+    }
 
 
 def test_sample_evenly() -> None:

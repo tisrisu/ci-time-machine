@@ -264,6 +264,21 @@ def _tail(proc: subprocess.CompletedProcess[str]) -> str:
     return (proc.stderr or proc.stdout).strip()[-600:]
 
 
+def install_packages(
+    environment: Environment,
+    repo: Path,
+    commit_time: datetime,
+    packages: Sequence[str],
+    run: Run = _run,
+) -> bool:
+    """Add packages to a prepared environment, pinned to the commit date like the rest."""
+    if environment.python_exe is None:
+        return False
+    cmd = ["uv", "pip", "install", "-q", "--python", str(environment.python_exe)]
+    cmd += ["--exclude-newer", commit_time.isoformat(), *packages]
+    return run(cmd, repo, None, 1800).returncode == 0
+
+
 def prepare(
     repo: Path,
     cfg: RepoConfig,

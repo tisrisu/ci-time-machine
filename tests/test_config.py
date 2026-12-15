@@ -29,6 +29,7 @@ def test_full() -> None:
         ({"name": "x", "url": "u", "env": "K"}, "env: expected a table"),
         ({"name": "x", "url": "u", "timeout": 0}, "timeout: expected a positive"),
         ({"name": "x", "url": "u", "timeout": True}, "timeout: expected a positive"),
+        ({"name": "x", "url": "u", "select_by_coverage": 1}, "select_by_coverage: expected true"),
         ({"name": "", "url": "u"}, "name: expected a non-empty"),
     ],
 )
