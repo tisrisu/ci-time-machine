@@ -55,8 +55,8 @@ Each phase is built, checked, tested against its own list, then committed. The n
 
 | # | Phase | What you get | Status |
 |---|---|---|---|
-| 0 | Setup | Repo, tooling, CI, probe code under tests | built and checked locally; waiting for first push |
-| 1 | Environment time travel | Old commits install; repos chosen by numbers, incl. one long suite | not started |
+| 0 | Setup | Repo, tooling, CI, probe code under tests | done |
+| 1 | Environment time travel | Old commits install; repos chosen by numbers, incl. one long suite | done |
 | 2 | Labelling engine and first result | Reproducible dataset for one repo, first chart in README | not started |
 | 3 | Dataset at scale | Dataset v1 published, growth job proven | not started |
 | 4 | Policies and backtest | All strategies vs a ceiling, splits, leak guards, first eval | not started |
@@ -83,4 +83,6 @@ Each phase is built, checked, tested against its own list, then committed. The n
 
 Added at the end of each phase: what was built, what was left out, anything surprising.
 
-(None yet.)
+**Phase 0 (2026-12-15).** Built the uv project, the `ctm` CLI, diff parsing and the mutation operators carried over from the probe, with 22 tests at 96% coverage, CI, and the trace scan. The first push failed because `astral-sh/setup-uv` has no `v10` major tag; actions are now pinned to commit SHAs. Nothing was left out.
+
+**Phase 1 (2026-12-15).** Built repo configs, the test runner (JUnit, two-run baseline, flaky detection, overhead), Python-by-date and the three-step install chain pinned to each commit's date, and `ctm screen`. Eight candidates screened, 30 commits each over three years: click, marshmallow, more-itertools and networkx chosen (all 30/30 healthy), see [repos.md](../repos.md). The 2020 click commit from the probe now installs on its own (Python 3.8, deps-only). Surprises: marshmallow and rich needed test-only packages in their configs; one marshmallow test puts the clock time in its id, which looks flaky until Phase 3 normalises ids. Screening ran on Windows; numbers are measured again on Linux in Phase 3.

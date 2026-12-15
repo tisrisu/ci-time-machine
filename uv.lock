@@ -25,6 +25,7 @@ name = "ci-time-machine"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "packaging" },
     { name = "typer" },
 ]
 
@@ -38,7 +39,10 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "typer", specifier = ">=0.29.3" }]
+requires-dist = [
+    { name = "packaging", specifier = ">=26.4" },
+    { name = "typer", specifier = ">=0.29.3" },
+]
 
 [package.metadata.requires-dev]
 dev = [

@@ -2,6 +2,9 @@
 
 import re
 import subprocess
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
@@ -39,3 +42,64 @@ def changed_lines(
         check=True,
     ).stdout
     return parse_diff(diff)
+
+
+@dataclass(frozen=True)
+class Commit:
+    sha: str
+    parent: str
+    time: datetime  # committer time: when the change landed on the branch
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", *args],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    ).stdout
+
+
+def first_parent_commits(repo: Path, ref: str, since: str | None = None) -> list[Commit]:
+    """Commits on the first-parent line of `ref`, oldest first. Root commits are left out."""
+    args = ["log", "--first-parent", "--format=%H %P %cI", ref]
+    if since:
+        args.append(f"--since={since}")
+    commits: list[Commit] = []
+    for line in git(repo, *args).splitlines():
+        parts = line.split()
+        if len(parts) >= 3:
+            commits.append(Commit(parts[0], parts[1], datetime.fromisoformat(parts[-1])))
+    return commits[::-1]
+
+
+def sample_evenly[T](items: Sequence[T], n: int) -> list[T]:
+    """`n` items spread evenly from first to last, keeping order."""
+    if n >= len(items):
+        return list(items)
+    if n <= 1:
+        return list(items[-1:]) if n == 1 else []
+    return [items[round(i * (len(items) - 1) / (n - 1))] for i in range(n)]
+
+
+def ensure_clone(url: str, dest: Path) -> Path:
+    """Clone `url` into `dest` once (blobs fetched on demand), then keep it fetched."""
+    if (dest / ".git").exists():
+        git(dest, "fetch", "-q", "--prune", "origin")
+    else:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        git(dest.parent, "clone", "-q", "--filter=blob:none", "--no-checkout", url, dest.name)
+    return dest
+
+
+def worktree(repo: Path, path: Path, sha: str) -> Path:
+    """A detached, clean work tree of `repo` at `sha`."""
+    path = path.resolve()  # git resolves relative paths against `repo`, not our cwd
+    if not path.exists():
+        git(repo, "worktree", "add", "-q", "--detach", str(path), sha)
+    git(path, "checkout", "-q", "--force", "--detach", sha)
+    git(path, "clean", "-q", "-fdx")
+    return path

@@ -1,0 +1,6 @@
+name = "more-itertools"
+url = "https://github.com/more-itertools/more-itertools"
+branch = "master"
+source_dirs = ["more_itertools"]
+import_root = "."
+test_dirs = ["tests"]

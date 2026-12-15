@@ -103,7 +103,7 @@ Phases 1 to 5 are the core: they produce the dataset and the results. A first vi
 
 **Done when:**
 
-- The chosen repos (three fast, one long-suite) each install and run their suite on at least 85% of 30 commits sampled across their last three years, including the earliest year. "Run" means at least 95% of collected tests pass on the clean commit and the test count is within 20% of neighbouring samples; a suite that errors at collection does not count.
+- The chosen repos (three fast, one long-suite) each install and run their suite on at least 85% of 30 commits sampled across their last three years, including the earliest year. "Run" means at least 95% of collected tests pass on the clean commit and the test count is no more than 20% below the previous sample that ran (suites grow, so only a drop counts); a suite that errors at collection does not count.
 - The 2020 click commit that failed in the probe now installs automatically, with no manual steps.
 - `docs/repos.md` records all five candidates with their screening numbers and why each was chosen or dropped.
 

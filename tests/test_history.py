@@ -1,7 +1,7 @@
 import subprocess
 from pathlib import Path
 
-from ctm.history import changed_lines, parse_diff
+from ctm.history import changed_lines, first_parent_commits, parse_diff, sample_evenly, worktree
 
 DIFF = """\
 diff --git a/src/pkg/core.py b/src/pkg/core.py
@@ -73,3 +73,41 @@ def test_changed_lines_real_git(tmp_path: Path) -> None:
 
     assert changed_lines(tmp_path, commit, parent) == {"src/pkg/a.py": {2, 4}}
     assert changed_lines(tmp_path, commit, parent, ("tests",)) == {"tests/test_a.py": {1}}
+
+
+def test_sample_evenly() -> None:
+    items = list(range(10))
+    assert sample_evenly(items, 4) == [0, 3, 6, 9]
+    assert sample_evenly(items, 20) == items
+    assert sample_evenly(items, 1) == [9]
+    assert sample_evenly(items, 0) == []
+
+
+def test_first_parent_commits_and_worktree(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "config", "user.email", "t@example.com")
+    git(repo, "config", "user.name", "t")
+    for i in range(3):
+        (repo / "f.txt").write_text(str(i))
+        git(repo, "add", ".")
+        git(repo, "commit", "-qm", f"c{i}")
+    git(repo, "switch", "-qc", "side")
+    (repo / "g.txt").write_text("side")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "side")
+    git(repo, "switch", "-q", "main")
+    git(repo, "merge", "-q", "--no-ff", "-m", "merge", "side")
+
+    commits = first_parent_commits(repo, "main")
+    shas = git(repo, "log", "--first-parent", "--format=%H", "main").split()
+    assert [c.sha for c in commits] == shas[::-1][1:]  # oldest first, root left out
+    assert commits[-1].parent == shas[1]
+    assert first_parent_commits(repo, "main", since="2090-01-01") == []
+
+    tree = worktree(repo, tmp_path / "wt", commits[0].sha)
+    assert (tree / "f.txt").read_text() == "1"
+    (tree / "junk.txt").write_text("x")
+    worktree(repo, tmp_path / "wt", commits[-1].sha)
+    assert not (tree / "junk.txt").exists() and (tree / "g.txt").exists()

@@ -1,0 +1,9 @@
+# Long-suite candidate.
+name = "attrs"
+url = "https://github.com/python-attrs/attrs"
+branch = "main"
+source_dirs = ["src"]
+import_root = "src"
+test_dirs = ["tests"]
+extras = ["tests"]
+timeout = 1800

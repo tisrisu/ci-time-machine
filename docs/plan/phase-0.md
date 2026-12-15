@@ -39,7 +39,7 @@ Local run, 2026-12-15, Windows, Python 3.13.9, uv 0.9.24:
 | `uv run pytest --cov` | 22 passed; coverage 96.35% (gate 90%) |
 | `uv run ctm --version` | `ctm 0.1.0` |
 | Trace scan (grep over the working tree) | no hits |
-| CI green on first push | pending: needs the GitHub repo |
+| CI on GitHub (ubuntu-26.04) | run 49401457464 green: ruff, format, pyright 0 errors, 22 passed at 96.35% coverage, trace scan 0 hits |
 
 Uncovered lines: `mutate.py` 97 and 100-101 (duplicate mutant and the syntax-error guard after a mutation); neither is reached by current operators. Kept as guards.
 

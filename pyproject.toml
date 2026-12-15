@@ -6,6 +6,7 @@ readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.13"
 dependencies = [
+    "packaging>=26.4",
     "typer>=0.29.3",
 ]
 
@@ -33,7 +34,8 @@ typeCheckingMode = "strict"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-q --strict-markers"
+markers = ["network: needs PyPI access (installs packages with uv)"]
 
 [tool.coverage.run]
 source = ["ctm"]
