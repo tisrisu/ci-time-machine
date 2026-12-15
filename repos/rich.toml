@@ -1,0 +1,7 @@
+name = "rich"
+url = "https://github.com/Textualize/rich"
+branch = "main"
+source_dirs = ["rich"]
+import_root = "."
+test_dirs = ["tests"]
+test_deps = ["pytest", "attrs", "setuptools"]

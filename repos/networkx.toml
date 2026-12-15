@@ -1,0 +1,9 @@
+# Long-suite candidate. Tests live inside the package (networkx/**/tests).
+name = "networkx"
+url = "https://github.com/networkx/networkx"
+branch = "main"
+source_dirs = ["networkx"]
+import_root = "."
+test_dirs = ["networkx"]
+extras = ["default", "test"]
+timeout = 1800
