@@ -132,10 +132,18 @@ class Baseline:
         return self.first.status == "ok" and self.second.status == "ok"
 
     def flaky(self) -> set[str]:
-        """Tests whose outcome differs between the two runs, or that ran in only one."""
+        """Tests whose outcome differs between the two runs."""
         a, b = self.first.results, self.second.results
-        changed = {t for t in a.keys() & b.keys() if a[t].outcome != b[t].outcome}
-        return changed | (a.keys() ^ b.keys())
+        return {t for t in a.keys() & b.keys() if a[t].outcome != b[t].outcome}
+
+    def unstable(self) -> set[str]:
+        """Test ids seen in only one run, e.g. a parameter holding the clock time."""
+        return self.first.results.keys() ^ self.second.results.keys()
+
+    def catchers(self) -> set[str]:
+        """Tests that may count as catching a mutant: passed in both runs."""
+        a, b = self.first.results, self.second.results
+        return {t for t in a.keys() & b.keys() if a[t].outcome == b[t].outcome == "passed"}
 
     def failing(self) -> set[str]:
         """Tests that fail in both runs: broken on the clean commit."""

@@ -54,7 +54,9 @@ def test_baseline_flaky_and_failing() -> None:
         make_run(a="passed", b="passed", c="failed", e="skipped", f="passed"),
     )
     assert b.ok
-    assert b.flaky() == {"b", "d", "f"}
+    assert b.flaky() == {"b"}
+    assert b.unstable() == {"d", "f"}
+    assert b.catchers() == {"a"}
     assert b.failing() == {"c"}
     assert b.pass_ratio() == pytest.approx(1 / 3)  # a, out of a, b and c
 

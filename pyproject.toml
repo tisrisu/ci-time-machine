@@ -7,6 +7,7 @@ license = "Apache-2.0"
 requires-python = ">=3.13"
 dependencies = [
     "packaging>=26.4",
+    "pyarrow>=26.0.1",
     "typer>=0.29.3",
 ]
 
@@ -47,9 +48,14 @@ fail_under = 90
 
 [dependency-groups]
 dev = [
+    "duckdb>=2.0.1",
     "hypothesis>=6.173.3",
+    "pyarrow-stubs>=20.0.0.20261214",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.7",
+]
+report = [
+    "matplotlib>=3.11.2",
 ]

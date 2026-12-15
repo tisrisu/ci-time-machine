@@ -55,6 +55,21 @@ def mutate_node(node: ast.AST) -> list[tuple[str, ast.expr]]:
             out.append(("bool-const", ast.Constant(not value)))
         elif type(value) is int:
             out.append(("int-const", ast.Constant(value + 1)))
+        elif value == "":
+            out.append(("str-const", ast.Constant("x")))
+    if isinstance(node, ast.Call) and node.args:
+        out.append(("drop-arg", ast.Call(node.func, node.args[:-1], node.keywords)))
+    return out
+
+
+def mutate_statement(node: ast.stmt) -> list[tuple[str, str]]:
+    """Every (operator, replacement text) for one single-line statement."""
+    out: list[tuple[str, str]] = []
+    value = node.value if isinstance(node, ast.Return) else None
+    if value is not None and not (isinstance(value, ast.Constant) and value.value is None):
+        out.append(("return-none", "return None"))
+    if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
+        out.append(("drop-call", "pass"))
     return out
 
 
@@ -79,19 +94,23 @@ def file_mutants(source: str, lines: set[int]) -> list[Mutant]:
     seen: set[str] = set()
     out: list[Mutant] = []
     for node in ast.walk(tree):
-        if not isinstance(node, ast.expr) or node.end_lineno != node.lineno:
+        if not isinstance(node, ast.expr | ast.stmt) or node.end_lineno != node.lineno:
             continue
         if node.lineno not in lines or node.end_col_offset is None:
             continue
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value:
             continue  # docstrings and other strings
         row = src_lines[node.lineno - 1]
         begin = starts[node.lineno - 1] + _char_offset(row, node.col_offset)
         end = starts[node.lineno - 1] + _char_offset(row, node.end_col_offset)
-        for operator, new in mutate_node(node):
-            text = ast.unparse(new)
-            if isinstance(new, _NEEDS_PARENS):
-                text = f"({text})"
+        edits: list[tuple[str, str]] = []
+        if isinstance(node, ast.stmt):
+            edits = mutate_statement(node)
+        else:
+            for operator, new in mutate_node(node):
+                text = ast.unparse(new)
+                edits.append((operator, f"({text})" if isinstance(new, _NEEDS_PARENS) else text))
+        for operator, text in edits:
             mutated = source[:begin] + text + source[end:]
             if mutated == source or mutated in seen:
                 continue
