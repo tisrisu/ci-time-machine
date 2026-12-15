@@ -1,0 +1,151 @@
+"""Run a project's pytest suite and read back what happened to each test."""
+
+import os
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from ctm.config import RepoConfig
+
+# Worst outcome wins when one test id appears more than once (e.g. a teardown error).
+_RANK = {"passed": 0, "skipped": 1, "failed": 2, "error": 3}
+
+
+@dataclass(frozen=True)
+class TestResult:
+    __test__ = False  # not a pytest test class
+
+    outcome: str  # passed, failed, error or skipped (xfail counts as skipped)
+    seconds: float
+
+
+@dataclass
+class SuiteRun:
+    status: str  # ok, timeout or no-report
+    exit_code: int | None
+    wall_seconds: float
+    results: dict[str, TestResult] = field(default_factory=dict[str, TestResult])
+    output_tail: str = ""
+
+    def count(self, outcome: str) -> int:
+        return sum(1 for r in self.results.values() if r.outcome == outcome)
+
+    @property
+    def test_seconds(self) -> float:
+        return sum(r.seconds for r in self.results.values())
+
+    @property
+    def overhead_seconds(self) -> float:
+        """Interpreter start, collection and session fixtures: time no test is charged for."""
+        return max(0.0, self.wall_seconds - self.test_seconds)
+
+    def failing(self) -> set[str]:
+        return {t for t, r in self.results.items() if r.outcome in ("failed", "error")}
+
+
+def parse_junit(path: Path) -> dict[str, TestResult]:
+    # The report is written by our own pytest run, not untrusted input.
+    results: dict[str, TestResult] = {}
+    for case in ET.parse(path).getroot().iter("testcase"):
+        test_id = f"{case.get('classname', '')}::{case.get('name', '')}"
+        if case.find("error") is not None:
+            outcome = "error"
+        elif case.find("failure") is not None:
+            outcome = "failed"
+        elif case.find("skipped") is not None:
+            outcome = "skipped"
+        else:
+            outcome = "passed"
+        seconds = float(case.get("time") or 0.0)
+        old = results.get(test_id)
+        if old is not None:
+            if _RANK[old.outcome] > _RANK[outcome]:
+                outcome = old.outcome
+            seconds += old.seconds
+        results[test_id] = TestResult(outcome, seconds)
+    return results
+
+
+def pytest_command(python: Path, cfg: RepoConfig, workdir: Path, junit: Path) -> list[str]:
+    cmd = [str(python), "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly"]
+    cmd += [f"--junitxml={junit}", *cfg.pytest_args]
+    for test in cfg.deselect:
+        cmd += ["--deselect", test]
+    cmd += [d for d in cfg.test_dirs if (workdir / d).exists()]
+    return cmd
+
+
+def suite_env(cfg: RepoConfig, workdir: Path, pythonpath: str | None) -> dict[str, str]:
+    env = {**os.environ, **cfg.env, "PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1"}
+    env.pop("VIRTUAL_ENV", None)
+    if pythonpath is not None:
+        env["PYTHONPATH"] = str(workdir / pythonpath)
+    else:
+        env.pop("PYTHONPATH", None)
+    return env
+
+
+def run_suite(
+    python: Path,
+    cfg: RepoConfig,
+    workdir: Path,
+    junit: Path,
+    pythonpath: str | None = None,
+    extra_args: Sequence[str] = (),
+    env: Mapping[str, str] | None = None,
+) -> SuiteRun:
+    junit.unlink(missing_ok=True)
+    cmd = pytest_command(python, cfg, workdir, junit) + list(extra_args)
+    t0 = time.perf_counter()
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=workdir,
+            env=dict(env) if env is not None else suite_env(cfg, workdir, pythonpath),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=cfg.timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return SuiteRun("timeout", None, time.perf_counter() - t0)
+    wall = time.perf_counter() - t0
+    tail = (proc.stdout + proc.stderr)[-2000:]
+    if not junit.exists():
+        return SuiteRun("no-report", proc.returncode, wall, output_tail=tail)
+    return SuiteRun("ok", proc.returncode, wall, parse_junit(junit), tail)
+
+
+@dataclass
+class Baseline:
+    """Two clean runs of the same commit."""
+
+    first: SuiteRun
+    second: SuiteRun
+
+    @property
+    def ok(self) -> bool:
+        return self.first.status == "ok" and self.second.status == "ok"
+
+    def flaky(self) -> set[str]:
+        """Tests whose outcome differs between the two runs, or that ran in only one."""
+        a, b = self.first.results, self.second.results
+        changed = {t for t in a.keys() & b.keys() if a[t].outcome != b[t].outcome}
+        return changed | (a.keys() ^ b.keys())
+
+    def failing(self) -> set[str]:
+        """Tests that fail in both runs: broken on the clean commit."""
+        return self.first.failing() & self.second.failing()
+
+    def pass_ratio(self) -> float:
+        """Share of tests that ran (not skipped) and passed in both runs."""
+        a, b = self.first.results, self.second.results
+        ran = [t for t in a.keys() & b.keys() if a[t].outcome != "skipped"]
+        if not ran:
+            return 0.0
+        ok = sum(1 for t in ran if a[t].outcome == "passed" and b[t].outcome == "passed")
+        return ok / len(ran)

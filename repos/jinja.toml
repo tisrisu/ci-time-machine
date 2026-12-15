@@ -1,0 +1,6 @@
+name = "jinja"
+url = "https://github.com/pallets/jinja"
+branch = "main"
+source_dirs = ["src"]
+import_root = "src"
+test_dirs = ["tests"]

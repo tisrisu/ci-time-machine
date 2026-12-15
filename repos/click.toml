@@ -1,0 +1,6 @@
+name = "click"
+url = "https://github.com/pallets/click"
+branch = "main"
+source_dirs = ["src"]
+import_root = "src"
+test_dirs = ["tests"]
