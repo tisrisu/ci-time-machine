@@ -36,7 +36,7 @@ Non-goals for v1:
 
 ## 4. What the feasibility probe showed
 
-A probe on `pallets/click` (December 2026, code in `E:\projects\ci-time-machine-probe`) settled the riskiest questions before planning:
+A probe on `pallets/click` (December 2026, code not published) settled the riskiest questions before planning:
 
 | Question | Result |
 |---|---|

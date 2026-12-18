@@ -87,6 +87,7 @@ class Commit:
     sha: str
     parent: str
     time: datetime  # committer time: when the change landed on the branch
+    position: int = 0  # index in the branch's full first-parent history, root = 0
 
 
 class GitError(RuntimeError):
@@ -109,15 +110,15 @@ def git(repo: Path, *args: str) -> str:
 
 def first_parent_commits(repo: Path, ref: str, since: str | None = None) -> list[Commit]:
     """Commits on the first-parent line of `ref`, oldest first. Root commits are left out."""
-    args = ["log", "--first-parent", "--format=%H %P %cI", ref]
-    if since:
-        args.append(f"--since={since}")
+    log = ("log", "--first-parent")
+    lines = git(repo, *log, "--format=%H %P %cI", ref).splitlines()[::-1]
+    recent = set(git(repo, *log, "--format=%H", f"--since={since}", ref).split()) if since else None
     commits: list[Commit] = []
-    for line in git(repo, *args).splitlines():
+    for position, line in enumerate(lines):
         parts = line.split()
-        if len(parts) >= 3:
-            commits.append(Commit(parts[0], parts[1], datetime.fromisoformat(parts[-1])))
-    return commits[::-1]
+        if len(parts) >= 3 and (recent is None or parts[0] in recent):
+            commits.append(Commit(parts[0], parts[1], datetime.fromisoformat(parts[-1]), position))
+    return commits
 
 
 def sample_evenly[T](items: Sequence[T], n: int) -> list[T]:

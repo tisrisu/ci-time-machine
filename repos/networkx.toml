@@ -8,3 +8,6 @@ test_dirs = ["networkx"]
 extras = ["default", "test"]
 timeout = 1800
 select_by_coverage = true
+# 200 mutants at up to three minutes each would pass the 6-hour job limit in one commit.
+mutant_cap = 50
+suite_seconds = 177

@@ -35,7 +35,8 @@ def suite(**outcomes: str) -> SuiteRun:
 
 def test_plan_mutants_tags_kind_and_ids(tmp_path: Path) -> None:
     tree = make_tree(tmp_path)
-    planned = plan_mutants(tree, "r", "abc", {"src/m.py": {2: "new"}, "src/gone.py": {1: "new"}})
+    kinds = {"src/m.py": {2: "new"}, "src/gone.py": {1: "new"}}
+    planned = plan_mutants(tree, "r", "abc", kinds, 200)
     assert {(p.operator, p.kind, p.before, p.after) for p in planned} == {
         ("compare", "new", "    return a < b", "    return (a >= b)"),
         ("return-none", "new", "    return a < b", "    return None"),
@@ -46,14 +47,13 @@ def test_plan_mutants_tags_kind_and_ids(tmp_path: Path) -> None:
     )
 
 
-def test_plan_mutants_cap_is_seeded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_plan_mutants_cap_is_seeded(tmp_path: Path) -> None:
     tree = make_tree(tmp_path, "".join(f"x{i} = {i} < {i + 1}\n" for i in range(10)))
-    monkeypatch.setattr(label, "MUTANT_CAP", 5)
     kinds = {"src/m.py": dict.fromkeys(range(1, 11), "new")}
-    first = plan_mutants(tree, "r", "sha1", kinds)
+    first = plan_mutants(tree, "r", "sha1", kinds, 5)
     assert len(first) == 5
-    assert plan_mutants(tree, "r", "sha1", kinds) == first
-    assert plan_mutants(tree, "r", "sha2", kinds) != first
+    assert plan_mutants(tree, "r", "sha1", kinds, 5) == first
+    assert plan_mutants(tree, "r", "sha2", kinds, 5) != first
 
 
 def test_mutant_timeout() -> None:
@@ -64,7 +64,7 @@ def test_mutant_timeout() -> None:
 def planned(tree: Path) -> PlannedMutant:
     [m] = [
         p
-        for p in plan_mutants(tree, "r", "s", {"src/m.py": {2: "modified"}})
+        for p in plan_mutants(tree, "r", "s", {"src/m.py": {2: "modified"}}, 200)
         if p.operator == "compare"
     ]
     return m
@@ -148,7 +148,7 @@ def test_covering_test_files() -> None:
 
 def test_cache_resume_skips_finished(tmp_path: Path) -> None:
     tree = make_tree(tmp_path / "tree")
-    mutants = plan_mutants(tree, "r", "s", {"src/m.py": {2: "new"}})
+    mutants = plan_mutants(tree, "r", "s", {"src/m.py": {2: "new"}}, 200)
     cache = Cache(tmp_path / "cache")
     runs: list[int] = []
 

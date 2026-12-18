@@ -69,8 +69,8 @@ def test_build_golden(tmp_path: Path) -> None:
 
     commit_rows = read(data, "commits").to_pylist()
     assert [(r["sha"], r["position"], r["python"], r["strategy"]) for r in commit_rows] == [
-        (c1, 0, "3.13", "editable"),
-        (c2, 1, "3.13", "editable"),
+        (c1, 1, "3.13", "editable"),  # position 0 is the root commit
+        (c2, 2, "3.13", "editable"),
     ]
     assert all(r["install_ok"] and r["baseline_ok"] and r["tree_clean"] for r in commit_rows)
     assert [(r["tests"], r["changed_lines"], r["mutants"]) for r in commit_rows] == [

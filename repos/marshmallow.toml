@@ -5,3 +5,4 @@ source_dirs = ["src"]
 import_root = "src"
 test_dirs = ["tests"]
 test_deps = ["pytest", "pytz", "simplejson", "tzdata"]
+suite_seconds = 4

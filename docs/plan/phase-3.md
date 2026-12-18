@@ -1,0 +1,66 @@
+# Phase 3: Dataset at scale
+
+Goal and "done when" list are in [phases.md](phases.md#phase-3-dataset-at-scale). This file is the task list and the record of checks.
+
+## Measured before planning (2026-12-18)
+
+- **Runners.** On a public repository, standard Linux runners are free and unlimited: 4 CPUs, 16 GB RAM, 14 GB disk. On a private one they have 2 CPUs and 8 GB, and the free allowance is $12 a month at $0.006 a minute, about 33 hours. Either way a job ends at 6 hours, a matrix holds at most 256 jobs, and 20 jobs run at once ([limits](https://docs.github.com/en/actions/reference/limits), [runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)).
+- **Work per repo.** Mutants planned on an even sample of the latest 300 commits, scaled up. A few commits hold most of the mutants, so these are rough: the same method gives 1,462 for click, and the real build has 2,126.
+
+| Repo | Commits sampled | Estimated mutants in 300 commits | Most in one commit | Suite s |
+|---|---|---|---|---|
+| click | 40 | 1,500 (actual 2,126) | 200 (cap) | 10 |
+| more-itertools | 16 | 1,700 | 44 | 14 |
+| marshmallow | 18 | 500 | 13 | 4 |
+| networkx | 21 | 6,600 | 200 (cap) | 177 |
+
+- **Hugging Face and browsers.** A cross-origin range request for a public dataset file returned `206` with `access-control-allow-origin: *`. The dashboard can read Parquet straight from Hugging Face. Checked again on our own files after publishing.
+
+## Decisions
+
+- **The repository is public before the full build.** networkx alone needs more runner time than the private allowance.
+- **Everything is built on Linux.** click is rebuilt too, so v1.0 does not mix platforms. The laptop build stays local as a comparison.
+- **Commit list fixed once.** A first job resolves each repo's branch to one commit and writes the list; every shard job reads that list, so a push to a source repo during the build changes nothing.
+- **`position` becomes the index in the repo's full first-parent history.** Today it is the index within one build, which would change between shards and every week. The repeat-build check then compares it again.
+- **Shards balanced by estimated work**, not by commit count: planned mutants plus three clean runs, times the repo's suite time.
+- **Mutant cap per repo.** 200 stays the default. networkx gets 50, because 200 mutants at up to 177 s each is about 10 hours for one commit and a job ends at 6. The cap goes into the manifest.
+- **Resume.** Each job stops at 5.5 hours and always uploads its finished commits and its mutant cache. "Re-run failed jobs" downloads them and carries on. Shard artifacts are kept for 1 day as planned, so a rerun has to happen within that day.
+- **Secrets stay away from old code.** Build jobs install and run years of third-party code, so they get a read-only token and no secrets. Only the publish job sees `HF_TOKEN`, through a protected environment, and it runs none of that code. A build job is treated as able to write any artifact of its run: the plan is checked by hash, the merge reads each commit only from the job it was planned for and refuses rows of any other commit, and no workflow uses a shared cache. A build job could still falsify its own commits' results; that cannot be prevented, only noticed by a repeat build.
+- **Versions.** The tag `dataset-v1.0` publishes the newest successful full build. The weekly job downloads the latest release, builds only commits after its last one, validates, and publishes the next minor version.
+- **New dependencies.** `huggingface_hub`, in a `publish` group only. `duckdb` moves from the dev group to the package, because `ctm validate` checks the tables with SQL.
+- **Two pull requests.** GitHub only offers a hand-started workflow once its file is on `main`, so tasks 1 to 5 are merged first and the pilot runs from `main`.
+
+## Tasks
+
+| # | Task | Files | Check |
+|---|---|---|---|
+| 1 | Stable `position`, per-repo mutant cap, build from a fixed commit list | `src/ctm/build.py`, `label.py`, `config.py`, `cli.py` | golden test; cap test |
+| 2 | `ctm plan-shards`: commit list and balanced shards as JSON | `src/ctm/shards.py` | every commit in exactly one shard; balance on fixture weights |
+| 3 | `ctm merge`: shards from many jobs and repos into one dataset | `src/ctm/dataset.py` | sharded build equals one local build on the fixture repo |
+| 4 | `ctm validate`: schema, references, counts, hashes, no missing commit | `src/ctm/validate.py` | one broken input per rule, each caught |
+| 5 | `dataset-build` workflow: plan, matrix, merge, validate | `.github/workflows/dataset-build.yml` | pilot run |
+| 6 | Pilot: 10 commits per repo on runners | | all install; time, memory, and coverage size per repo measured |
+| 7 | Repeat check: 50 click commits built twice on runners | | identical tables; timeout flip rate under 2% (missed in Phase 2) |
+| 8 | Full build: 4 repos, 300 commits each | | `ctm validate` passes; at least 3,000 labelled mutants |
+| 9 | Statistics, dataset card with source licences, per-commit files | `scripts/dataset_stats.py`, `docs/dataset.md`, `docs/dataset-card.md` | numbers match the manifest |
+| 10 | Release on tag, to GitHub and Hugging Face | `.github/workflows/dataset-release.yml` | download from both, `ctm validate` passes |
+| 11 | Weekly growth, also by hand | `.github/workflows/dataset-weekly.yml` | v1.1 holds v1.0 unchanged plus new commits only |
+
+Tasks 6, 7, 8, 10 and 11 run on GitHub and start only when the owner says so. The full build waits for the pilot.
+
+## Risks the pilot settles
+
+- **networkx run time.** Mutants run only covering test files, but how long that takes is not measured yet. If the pilot shows the full build above a day of wall time, networkx gets fewer commits or a lower cap.
+- **networkx coverage size.** It has about five times click's tests. If it passes 50 MB per 100 commits, or the merge passes the runner's 16 GB, coverage is published as one file per repo.
+- **Timeouts.** Parallel workers slow each other down, which caused the flips in Phase 2. If the rate stays above 2%, jobs use fewer workers.
+
+## Record of checks
+
+Filled in when the phase is checked. So far (2026-12-18, laptop):
+
+| Check | Result |
+|---|---|
+| Sharded build equals one local build | Done on a small test repo with faked suite runs: same file hashes |
+| Validator catches broken input | Done: one test per rule; the Phase 2 click dataset also passes every cross-table rule |
+| Real run of plan, build, merge and validate | Done on two marshmallow commits |
+| Pilot plan for 10 commits of all four repos | Done: 6 jobs, 321 mutants |
