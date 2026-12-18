@@ -2,6 +2,7 @@
 
 import re
 import subprocess
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -88,16 +89,22 @@ class Commit:
     time: datetime  # committer time: when the change landed on the branch
 
 
+class GitError(RuntimeError):
+    pass
+
+
 def git(repo: Path, *args: str) -> str:
-    return subprocess.run(
+    proc = subprocess.run(
         ["git", *args],
         cwd=repo,
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
-        check=True,
-    ).stdout
+    )
+    if proc.returncode:
+        raise GitError(f"git {' '.join(args)} failed ({proc.returncode}): {proc.stderr.strip()}")
+    return proc.stdout
 
 
 def first_parent_commits(repo: Path, ref: str, since: str | None = None) -> list[Commit]:
@@ -137,6 +144,15 @@ def worktree(repo: Path, path: Path, sha: str) -> Path:
     path = path.resolve()  # git resolves relative paths against `repo`, not our cwd
     if not path.exists():
         git(repo, "worktree", "add", "-q", "--detach", str(path), sha)
-    git(path, "checkout", "-q", "--force", "--detach", sha)
+    for attempt in range(5):
+        try:
+            git(path, "checkout", "-q", "--force", "--detach", sha)
+            break
+        except GitError:
+            # shortcut: on Windows a just-killed test run can hold files for a moment,
+            # so checkout fails; retry with a pause. Fix the holder if this ever runs out.
+            if attempt == 4:
+                raise
+            time.sleep(5)
     git(path, "clean", "-q", "-fdx")
     return path

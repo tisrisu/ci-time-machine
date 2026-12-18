@@ -1,7 +1,10 @@
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from ctm.history import (
+    GitError,
     Hunk,
     changed_lines,
     first_parent_commits,
@@ -10,6 +13,7 @@ from ctm.history import (
     sample_evenly,
     worktree,
 )
+from ctm.history import git as ctm_git
 
 DIFF = """\
 diff --git a/src/pkg/core.py b/src/pkg/core.py
@@ -132,3 +136,8 @@ def test_first_parent_commits_and_worktree(tmp_path: Path) -> None:
     (tree / "junk.txt").write_text("x")
     worktree(repo, tmp_path / "wt", commits[-1].sha)
     assert not (tree / "junk.txt").exists() and (tree / "g.txt").exists()
+
+
+def test_git_error_carries_stderr(tmp_path: Path) -> None:
+    with pytest.raises(GitError, match="not a git repository"):
+        ctm_git(tmp_path, "rev-parse", "HEAD")

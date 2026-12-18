@@ -30,6 +30,8 @@ QUERIES = {
 
 
 def main(folder: Path) -> None:
+    # DuckDB draws tables with box characters, which a Windows console code page cannot print.
+    sys.stdout.reconfigure(encoding="utf-8")  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
     d = folder.as_posix()
     for title, sql in QUERIES.items():
         print(f"\n## {title}\n")

@@ -35,7 +35,7 @@ from ctm.label import (
     label_mutants,
     plan_mutants,
 )
-from ctm.runner import Baseline, SuiteRun, run_suite
+from ctm.runner import Baseline, SuiteRun, run_suite, run_tree
 
 
 def config_hash(cfg: RepoConfig) -> str:
@@ -44,7 +44,7 @@ def config_hash(cfg: RepoConfig) -> str:
 
 def _run_quiet(cmd: list[str], cwd: Path, env: dict[str, str], timeout: int) -> bool:
     try:
-        proc = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, timeout=timeout)
+        proc = run_tree(cmd, cwd, env, timeout)
     except subprocess.TimeoutExpired:
         return False
     return proc.returncode == 0
@@ -114,10 +114,9 @@ def build_commit(
         "overhead_seconds": round(base.first.overhead_seconds, 3),
     }
 
-    cov_run, cov_export, cov_env = coverage_commands(exe, cfg, tree, slot, env.pythonpath)
-    (slot / "coverage.json").unlink(missing_ok=True)
+    cov_run, cov_env = coverage_commands(exe, cfg, tree, slot, env.pythonpath)
+    (slot / ".coverage").unlink(missing_ok=True)
     _run_quiet(cov_run, tree, cov_env, cfg.timeout)  # a failing test still leaves data
-    _run_quiet(cov_export, tree, cov_env, 600)
     coverage, files_of = read_coverage(slot, tree)
     cov_rows = [
         {"repo": cfg.name, "sha": commit.sha, "test_id": t, "file": f, "lines": to_ranges(lines)}

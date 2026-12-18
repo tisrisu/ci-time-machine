@@ -190,6 +190,8 @@ def compare_builds(a: Path, b: Path) -> dict[str, object]:
 
     def rows(folder: Path, name: str) -> list[Row]:
         table = without_timing(read(folder, name))
+        if "position" in table.column_names:  # index within its own build's commit list
+            table = table.drop_columns(["position"])
         return table.filter(pc.is_in(table["sha"], keep)).to_pylist()  # pyright: ignore[reportUnknownMemberType]
 
     status_a = {r["mutant_id"]: r["status"] for r in rows(a, "mutants")}

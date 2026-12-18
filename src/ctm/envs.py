@@ -18,7 +18,7 @@ from typing import cast
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 from ctm.config import RepoConfig
-from ctm.runner import pytest_command, suite_env
+from ctm.runner import pytest_command, run_tree, suite_env
 
 # First release date of each CPython minor version uv can install.
 # shortcut: add 3.15 here once its final release is out.
@@ -242,16 +242,7 @@ def _run(
     cmd: Sequence[str], cwd: Path, env: dict[str, str] | None, timeout: float
 ) -> subprocess.CompletedProcess[str]:
     try:
-        return subprocess.run(
-            list(cmd),
-            cwd=cwd,
-            env=env,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-        )
+        return run_tree(cmd, cwd, env, timeout)
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(list(cmd), -1, "", f"timed out after {timeout}s")
 

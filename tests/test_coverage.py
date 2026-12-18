@@ -1,5 +1,7 @@
+import itertools
 from pathlib import Path
 
+from coverage import CoverageData
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -8,11 +10,11 @@ from ctm.coverage import (
     IMPORT,
     context_test,
     coverage_commands,
-    files_of_tests,
     from_ranges,
     is_test_path,
     nodeid_to_id,
-    parse_coverage_json,
+    numbits_lines,
+    read_coverage,
     to_ranges,
 )
 
@@ -38,29 +40,54 @@ def test_is_test_path() -> None:
     assert not is_test_path("src/pkg/testing_utils.py")
 
 
-def test_parse_coverage_json(tmp_path: Path) -> None:
-    data = {
-        "files": {
-            "src/pkg/core.py": {
-                "contexts": {
-                    "1": [""],
-                    "3": ["tests/test_a.py::test_x|run", "tests/test_a.py::test_y|run"],
-                    "4": ["tests/test_a.py::test_x|setup"],
+def _write(work: Path, by_context: dict[str, dict[str, set[int]]], arcs: bool) -> None:
+    """A real `.coverage` file, written by coverage.py itself."""
+    work.mkdir(exist_ok=True)
+    data = CoverageData(basename=str(work / ".coverage"))
+    for context, by_file in by_context.items():
+        data.set_context(context)
+        if arcs:  # entry (-1, first) and exit (last, -1) arcs, as coverage records them
+            data.add_arcs(
+                {
+                    f: {(-1, min(ls)), *itertools.pairwise(sorted(ls)), (max(ls), -1)}
+                    for f, ls in by_file.items()
                 }
-            },
-            "tests/test_a.py": {"contexts": {"1": ["tests/test_a.py::test_x|run"]}},
-            str(tmp_path / "src" / "pkg" / "util.py"): {
-                "contexts": {"2": ["tests/test_a.py::test_y|run"]}
-            },
-            "/elsewhere/site-packages/x.py": {"contexts": {"1": [""]}},
-        }
+            )
+        else:
+            data.add_lines(by_file)
+    data.write()
+
+
+def test_read_coverage(tmp_path: Path) -> None:
+    tree = tmp_path / "tree"
+    core, util = str(tree / "src" / "pkg" / "core.py"), str(tree / "src" / "pkg" / "util.py")
+    recorded = {
+        "": {core: {1}},
+        "tests/test_a.py::test_x|run": {core: {3}, str(tree / "tests" / "test_a.py"): {1}},
+        "tests/test_a.py::test_x|setup": {core: {4}},
+        "tests/test_a.py::test_y|run": {core: {3}, util: {2}},
+        "tests/sub/test_b.py::TestK::test_z[a::b]|run": {"/elsewhere/site-packages/x.py": {1}},
     }
-    assert parse_coverage_json(data, tmp_path) == {
+    expected = {
         IMPORT: {"src/pkg/core.py": {1}},
         "tests.test_a::test_x": {"src/pkg/core.py": {3, 4}},
         "tests.test_a::test_y": {"src/pkg/core.py": {3}, "src/pkg/util.py": {2}},
     }
-    assert parse_coverage_json({}, tmp_path) == {}
+    files_of = {
+        "tests.test_a::test_x": "tests/test_a.py",
+        "tests.test_a::test_y": "tests/test_a.py",
+        "tests.sub.test_b.TestK::test_z[a::b]": "tests/sub/test_b.py",
+    }
+    for arcs in (False, True):
+        work = tmp_path / f"w{arcs}"
+        _write(work, recorded, arcs)
+        assert read_coverage(work, tree) == (expected, files_of)
+    assert read_coverage(tmp_path / "none", tree) == ({}, {})
+
+
+def test_numbits_lines() -> None:
+    assert numbits_lines(bytes([0b10, 0, 0b1])) == {1, 16}
+    assert numbits_lines(b"") == set()
 
 
 def test_ranges_examples() -> None:
@@ -77,26 +104,8 @@ def test_ranges_round_trip(lines: set[int]) -> None:
 def test_coverage_commands(tmp_path: Path) -> None:
     (tmp_path / "src").mkdir()
     cfg = RepoConfig(name="r", url="u", source_dirs=("src", "missing"))
-    run, export, env = coverage_commands(Path("py"), cfg, tmp_path, tmp_path / "w", "src")
+    run, env = coverage_commands(Path("py"), cfg, tmp_path, tmp_path / "w", "src")
     assert "--cov=src" in run and "--cov=missing" not in run and "--cov-context=test" in run
-    assert export[:5] == ["py", "-m", "coverage", "json", "--show-contexts"]
     assert env["COVERAGE_FILE"] == str(tmp_path / "w" / ".coverage")
     assert env["PYTHONPATH"] == str(tmp_path / "src")
     assert env["COVERAGE_CORE"] == "ctrace"
-
-
-def test_test_files() -> None:
-    data = {
-        "files": {
-            "src/a.py": {
-                "contexts": {
-                    "1": ["", "tests/test_a.py::TestK::test_y[1]|run"],
-                    "2": ["tests/sub/test_b.py::test_z|setup"],
-                }
-            }
-        }
-    }
-    assert files_of_tests(data) == {
-        "tests.test_a.TestK::test_y[1]": "tests/test_a.py",
-        "tests.sub.test_b::test_z": "tests/sub/test_b.py",
-    }
