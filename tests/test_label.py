@@ -57,7 +57,7 @@ def test_plan_mutants_cap_is_seeded(tmp_path: Path) -> None:
 
 
 def test_mutant_timeout() -> None:
-    assert mutant_timeout(2.0) == 30
+    assert mutant_timeout(2.0) == 60
     assert mutant_timeout(40.0) == 120
 
 
@@ -76,7 +76,7 @@ def test_run_mutant_caught_only_by_baseline_passers(tmp_path: Path) -> None:
 
     def run(cfg: RepoConfig, select: Sequence[str]) -> SuiteRun:
         seen.append((tree / "src" / "m.py").read_text())
-        assert cfg.timeout == 30
+        assert cfg.timeout == 60
         return suite(a="failed", b="failed", c="passed")
 
     r = run_mutant(tree, CFG, planned(tree), {"a", "c"}, run, baseline_wall=1.0)

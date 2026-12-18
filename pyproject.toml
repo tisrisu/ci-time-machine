@@ -56,6 +56,9 @@ dev = [
     "pytest-cov>=7.1.0",
     "ruff>=0.17.7",
 ]
+publish = [
+    "huggingface-hub>=2.8.0",
+]
 report = [
     "matplotlib>=3.11.2",
 ]

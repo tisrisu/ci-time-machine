@@ -18,7 +18,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false # dataset jobs run old third-party code and could poison it
-      - run: uv sync --locked --group report
+      - run: uv sync --locked --group report --group publish
       - run: uv run ruff check
       - run: uv run ruff format --check
       - run: uv run pyright

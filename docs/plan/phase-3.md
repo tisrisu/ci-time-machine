@@ -23,10 +23,13 @@ Goal and "done when" list are in [phases.md](phases.md#phase-3-dataset-at-scale)
 - **Commit list fixed once.** A first job resolves each repo's branch to one commit and writes the list; every shard job reads that list, so a push to a source repo during the build changes nothing.
 - **`position` becomes the index in the repo's full first-parent history.** Today it is the index within one build, which would change between shards and every week. The repeat-build check then compares it again.
 - **Shards balanced by estimated work**, not by commit count: planned mutants plus three clean runs, times the repo's suite time.
-- **Mutant cap per repo.** 200 stays the default. networkx gets 50, because 200 mutants at up to 177 s each is about 10 hours for one commit and a job ends at 6. The cap goes into the manifest.
+- **Mutant cap.** 200 for every repo. networkx was first planned at 50, on the fear of 200 mutants at 177 s each; in the pilot they took 6 s on average, because only covering test files run. If a commit ever passes the job limit, a rerun continues from its finished mutants. The cap stays a per-repo setting and goes into the manifest.
+- **No tracebacks in test runs.** 25 of the pilot's 226 click mutants hit the 30 s limit on a suite that takes 7 s. Most were not hangs: they broke over a thousand tests each, and pytest spent the time formatting the failures. One that was still running after 100 s finishes in 19 s with `--tb=no`. Without this the dataset loses the bugs that are easiest to catch, and borderline runs flip between builds. The minimum timeout also goes from 30 to 60 s. Both change labels, so the label version is now 2.
+- **Parquet with zstd.** The pilot's coverage table shrinks from 19.7 to 5.9 MB.
 - **Resume.** Each job stops at 5.5 hours and always uploads its finished commits and its mutant cache. "Re-run failed jobs" downloads them and carries on. Shard artifacts are kept for 1 day as planned, so a rerun has to happen within that day.
-- **Secrets stay away from old code.** Build jobs install and run years of third-party code, so they get a read-only token and no secrets. Only the publish job sees `HF_TOKEN`, through a protected environment, and it runs none of that code. A build job is treated as able to write any artifact of its run: the plan is checked by hash, the merge reads each commit only from the job it was planned for and refuses rows of any other commit, and no workflow uses a shared cache. A build job could still falsify its own commits' results; that cannot be prevented, only noticed by a repeat build.
-- **Versions.** The tag `dataset-v1.0` publishes the newest successful full build. The weekly job downloads the latest release, builds only commits after its last one, validates, and publishes the next minor version.
+- **Secrets stay away from old code.** Build jobs install and run years of third-party code, so they get a read-only token and no secrets. Only the publish job sees `HF_TOKEN`, and it runs none of that code. A build job is treated as able to write any artifact of its run: the plan is checked by hash, the merge reads each commit only from the job it was planned for and refuses rows of any other commit, and no workflow uses a shared cache. A build job could still falsify results of the new commits in its run, its own or, by replacing another job's artifact, those of another shard. That is not prevented, only noticed by a repeat build. Rows already published cannot change.
+- **Versions.** The release workflow is started by hand with a build's run id and a version, and creates the tag itself. The first plan was to push a tag and publish the newest successful build, but that could have published a pilot. The weekly job takes the latest release, builds only commits after its last one, validates, and publishes the next minor version. Old rows are copied unchanged.
+- **No per-commit files.** They were planned for the dashboard. Hugging Face answers range requests from browsers, so DuckDB-WASM can read just the parts it needs from the normal tables. Phase 8 adds small files only if that turns out too slow.
 - **New dependencies.** `huggingface_hub`, in a `publish` group only. `duckdb` moves from the dev group to the package, because `ctm validate` checks the tables with SQL.
 - **Two pull requests.** GitHub only offers a hand-started workflow once its file is on `main`, so tasks 1 to 5 are merged first and the pilot runs from `main`.
 
@@ -42,8 +45,8 @@ Goal and "done when" list are in [phases.md](phases.md#phase-3-dataset-at-scale)
 | 6 | Pilot: 10 commits per repo on runners | | all install; time, memory, and coverage size per repo measured |
 | 7 | Repeat check: 50 click commits built twice on runners | | identical tables; timeout flip rate under 2% (missed in Phase 2) |
 | 8 | Full build: 4 repos, 300 commits each | | `ctm validate` passes; at least 3,000 labelled mutants |
-| 9 | Statistics, dataset card with source licences, per-commit files | `scripts/dataset_stats.py`, `docs/dataset.md`, `docs/dataset-card.md` | numbers match the manifest |
-| 10 | Release on tag, to GitHub and Hugging Face | `.github/workflows/dataset-release.yml` | download from both, `ctm validate` passes |
+| 9 | Statistics, dataset card with source licences | `scripts/dataset_stats.py`, `docs/dataset.md`, `docs/dataset-card.md` | numbers match the manifest |
+| 10 | Release by hand, to GitHub and Hugging Face | `.github/workflows/dataset-release.yml`, `scripts/publish_dataset.py` | download from both, `ctm validate` passes |
 | 11 | Weekly growth, also by hand | `.github/workflows/dataset-weekly.yml` | v1.1 holds v1.0 unchanged plus new commits only |
 
 Tasks 6, 7, 8, 10 and 11 run on GitHub and start only when the owner says so. The full build waits for the pilot.
@@ -63,4 +66,5 @@ Filled in when the phase is checked. So far (2026-12-18, laptop):
 | Sharded build equals one local build | Done on a small test repo with faked suite runs: same file hashes |
 | Validator catches broken input | Done: one test per rule; the Phase 2 click dataset also passes every cross-table rule |
 | Real run of plan, build, merge and validate | Done on two marshmallow commits |
-| Pilot plan for 10 commits of all four repos | Done: 6 jobs, 321 mutants |
+| Pilot ([run](https://github.com/tisrisu/ci-time-machine/actions/runs/50368657369)): 10 commits of each repo | Done in 37 minutes: 40 of 40 commits installed with clean baselines, 321 mutants, 293 labelled, `ctm validate` passes on the runner and after download. networkx needs about 6 minutes of job time per commit |
+| Coverage size | 48.4 MB per 100 commits in the pilot, 14.8 after zstd. One file for all repos is enough |

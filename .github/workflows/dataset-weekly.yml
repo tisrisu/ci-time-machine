@@ -1,0 +1,33 @@
+name: dataset-weekly
+
+# Adds each source repo's new commits to the latest release and publishes the next minor
+# version. GitHub pauses schedules after 60 days without activity in the repository.
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dataset-weekly
+
+jobs:
+  build:
+    uses: ./.github/workflows/dataset-build.yml
+    with:
+      grow: true
+      commits: "100" # per repo, oldest first; the rest follow next week
+
+  publish:
+    needs: build
+    if: needs.build.outputs.new_commits == 'true'
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/dataset-release.yml
+    with:
+      run_id: ${{ github.run_id }}
+    secrets:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
