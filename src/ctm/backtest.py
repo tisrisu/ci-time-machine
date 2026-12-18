@@ -7,6 +7,7 @@ For each commit, a budget is a share of the full run time (tests plus fixed
 overhead); a mutant counts as caught if one of its catching tests fits in the budget.
 """
 
+import itertools
 import random
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -21,15 +22,24 @@ BUDGETS = tuple(range(0, 101, 5))
 
 
 def remap_lines(lines: Iterable[int], hunks: Sequence[Hunk]) -> set[int]:
-    """Carry old line numbers through a diff. Lines the diff removed or rewrote drop out."""
+    """Carry old line numbers through a diff.
+
+    A line inside a rewritten hunk maps onto all the hunk's new lines (a deleted
+    hunk has none), and the line just before a pure insertion also maps onto the
+    inserted lines: a test that ran the old code is the best guess for the new code.
+    """
     out: set[int] = set()
     for line in lines:
         shift, gone = 0, False
         for h in hunks:
             old_end = h.old_start + h.old_count  # first old line after the hunk
+            new_lines = range(h.new_start, h.new_start + h.new_count)
             if h.old_count and h.old_start <= line < old_end:
+                out.update(new_lines)
                 gone = True
                 break
+            if not h.old_count and line == h.old_start:
+                out.update(new_lines)
             # A pure insertion "-a,0" sits after old line a; a rewrite ends at old_end - 1.
             after = h.old_start if h.old_count == 0 else old_end - 1
             if line > after:
@@ -52,7 +62,11 @@ class CommitData:
 
 
 def load(dataset: Path) -> list[CommitData]:
-    """Commits with a clean baseline and at least one caught mutant, in history order."""
+    """Commits with a clean baseline, in history order.
+
+    A commit's coverage is only read to order the next commit's tests, so only its rows
+    for files that next commit changed are kept; the full table does not fit in memory.
+    """
     commits = sorted(read(dataset, "commits").to_pylist(), key=lambda r: r["position"])
     tests: dict[str, dict[str, float]] = defaultdict(dict)
     for r in sorted(read(dataset, "tests").to_pylist(), key=lambda r: r["test_id"]):
@@ -67,14 +81,16 @@ def load(dataset: Path) -> list[CommitData]:
         changed[r["sha"]][r["file"]].add(r["line"])
         if r["catchers"]:
             kinds[r["sha"]][r["mutant_id"]] = r["kind"]
+    kept = [c for c in commits if c["baseline_ok"]]
+    needed = {a["sha"]: set(changed[b["sha"]]) for a, b in itertools.pairwise(kept)}
     coverage: dict[str, dict[str, dict[str, set[int]]]] = defaultdict(lambda: defaultdict(dict))
-    for r in read(dataset, "coverage").to_pylist():
-        coverage[r["sha"]][r["test_id"]][r["file"]] = from_ranges(r["lines"])
+    for batch in read(dataset, "coverage").to_batches():
+        for r in batch.to_pylist():
+            if r["file"] in needed.get(r["sha"], ()):
+                coverage[r["sha"]][r["test_id"]][r["file"]] = from_ranges(r["lines"])
     out: list[CommitData] = []
-    for c in commits:
+    for c in kept:
         sha = c["sha"]
-        if not c["baseline_ok"]:
-            continue
         out.append(
             CommitData(
                 sha,

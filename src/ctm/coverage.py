@@ -1,13 +1,13 @@
 """Per-test line coverage of a commit.
 
 coverage.py and pytest-cov are installed into the commit's own environment, pinned
-to its date. The suite runs once with `--cov-context=test`, and the data is exported
-with `coverage json --show-contexts` (coverage 5.0 and later), so this module reads
-plain JSON whatever coverage version the commit uses.
+to its date. The suite runs once with `--cov-context=test`, and this module reads the
+`.coverage` SQLite file directly (schema 7, coverage 5.0 and later). The JSON export
+is not used: with branch coverage and per-test contexts it reached 5 GB on click.
 """
 
-import json
-from collections.abc import Iterable, Mapping
+import sqlite3
+from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 
 from ctm.config import RepoConfig
@@ -47,46 +47,6 @@ def context_test(context: str) -> str:
     return nodeid_to_id(context.rsplit("|", 1)[0])
 
 
-def parse_coverage_json(data: Mapping[str, object], tree: Path) -> Coverage:
-    """Read `coverage json --show-contexts` output into per-test lines of source files."""
-    out: Coverage = {}
-    files = data.get("files")
-    if not isinstance(files, dict):
-        return out
-    for raw_path, info in files.items():  # pyright: ignore[reportUnknownVariableType]
-        path = Path(str(raw_path))  # pyright: ignore[reportUnknownArgumentType]
-        if path.is_absolute() or str(raw_path).startswith("/"):  # pyright: ignore[reportUnknownArgumentType]
-            try:
-                path = path.relative_to(tree)
-            except ValueError:
-                continue  # outside the work tree: an installed package
-        rel = path.as_posix()
-        if is_test_path(rel) or not isinstance(info, dict):
-            continue
-        contexts = info.get("contexts")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
-        if not isinstance(contexts, dict):
-            continue
-        for line, names in contexts.items():  # pyright: ignore[reportUnknownVariableType]
-            for name in names if isinstance(names, list) else []:  # pyright: ignore[reportUnknownVariableType]
-                test = context_test(str(name))  # pyright: ignore[reportUnknownArgumentType]
-                out.setdefault(test, {}).setdefault(rel, set()).add(int(str(line)))  # pyright: ignore[reportUnknownArgumentType]
-    return out
-
-
-def files_of_tests(data: Mapping[str, object]) -> dict[str, str]:
-    """{test id: its test file}, from the contexts in `coverage json --show-contexts` output."""
-    out: dict[str, str] = {}
-    files = data.get("files")
-    for info in files.values() if isinstance(files, dict) else []:  # pyright: ignore[reportUnknownVariableType]
-        contexts = info.get("contexts") if isinstance(info, dict) else None  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
-        for names in contexts.values() if isinstance(contexts, dict) else []:  # pyright: ignore[reportUnknownVariableType]
-            for name in names if isinstance(names, list) else []:  # pyright: ignore[reportUnknownVariableType]
-                nodeid = str(name).rsplit("|", 1)[0]  # pyright: ignore[reportUnknownArgumentType]
-                if nodeid:
-                    out[nodeid_to_id(nodeid)] = nodeid.split("::", 1)[0]
-    return out
-
-
 def to_ranges(lines: Iterable[int]) -> str:
     """{1, 2, 3, 7} -> "1-3,7"."""
     parts: list[str] = []
@@ -111,24 +71,63 @@ def from_ranges(text: str) -> set[int]:
 
 def coverage_commands(
     python: Path, cfg: RepoConfig, tree: Path, work: Path, pythonpath: str | None = None
-) -> tuple[list[str], list[str], dict[str, str]]:
-    """The pytest run with contexts, the JSON export, and their environment."""
+) -> tuple[list[str], dict[str, str]]:
+    """The pytest run with contexts, and its environment."""
     run = pytest_command(python, cfg, tree, work / "coverage-junit.xml")
     run += [f"--cov={d}" for d in cfg.source_dirs if (tree / d).exists()]
     run += ["--cov-context=test", "--cov-report="]
-    export = [str(python), "-m", "coverage", "json", "--show-contexts", "-q"]
-    export += ["-o", str(work / "coverage.json")]
     env = suite_env(cfg, tree, pythonpath)
     env["COVERAGE_FILE"] = str(work / ".coverage")  # keep data out of the work tree
     # Python 3.14 defaults to the sys.monitoring core, which drops per-test contexts.
     env["COVERAGE_CORE"] = "ctrace"
-    return run, export, env
+    return run, env
+
+
+def numbits_lines(numbits: bytes) -> set[int]:
+    """coverage.py's numbits: bit j of byte i marks line i * 8 + j."""
+    return {i * 8 + j for i, byte in enumerate(numbits) for j in range(8) if byte >> j & 1}
+
+
+def _tree_path(raw: str, tree: Path) -> str | None:
+    """Path relative to the tree, or None for files outside it (installed packages)."""
+    path = Path(raw)
+    if path.is_absolute() or raw.startswith("/"):
+        try:
+            path = path.relative_to(tree)
+        except ValueError:
+            return None
+    return path.as_posix()
 
 
 def read_coverage(work: Path, tree: Path) -> tuple[Coverage, dict[str, str]]:
-    """Per-test coverage and each test's file; empty when the export is missing."""
-    path = work / "coverage.json"
+    """Per-test lines of source files, and each test's file; empty when there is no data.
+
+    Lines come from `line_bits` (line coverage) or `arc` (branch coverage), whichever
+    the run recorded; negative arc ends mark function entry and exit, not lines.
+    """
+    path = work / ".coverage"
     if not path.exists():
         return {}, {}
-    data = json.loads(path.read_text(encoding="utf-8"))
-    return parse_coverage_json(data, tree), files_of_tests(data)
+    con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+    try:
+        files = {i: _tree_path(p, tree) for i, p in con.execute("select id, path from file")}
+        contexts = dict(con.execute("select id, context from context").fetchall())
+        pairs: list[tuple[int, int, set[int]]] = [
+            (f, c, numbits_lines(bits))
+            for f, c, bits in con.execute("select file_id, context_id, numbits from line_bits")
+        ]
+        for f, c, a, b in con.execute("select file_id, context_id, fromno, tono from arc"):
+            pairs.append((f, c, {n for n in (a, b) if n > 0}))
+    finally:
+        con.close()
+    out: Coverage = {}
+    files_of: dict[str, str] = {}
+    for f, c, lines in pairs:
+        rel, context = files[f], contexts[c]
+        nodeid = context.rsplit("|", 1)[0]
+        if nodeid:
+            files_of[nodeid_to_id(nodeid)] = nodeid.split("::", 1)[0]
+        if rel is None or is_test_path(rel) or not lines:
+            continue
+        out.setdefault(context_test(context), {}).setdefault(rel, set()).update(lines)
+    return out, files_of

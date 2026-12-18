@@ -19,18 +19,20 @@ from ctm.history import Hunk
 
 
 def test_remap_insertion_shifts_later_lines() -> None:
-    # Two lines inserted after old line 3.
-    assert remap_lines({1, 3, 4, 9}, [Hunk(3, 0, 4, 2)]) == {1, 3, 6, 11}
+    # Two lines inserted after old line 3: line 3 also covers them, later lines move down.
+    assert remap_lines({1, 3, 4, 9}, [Hunk(3, 0, 4, 2)]) == {1, 3, 4, 5, 6, 11}
+    assert remap_lines({1, 4}, [Hunk(3, 0, 4, 2)]) == {1, 6}
 
 
-def test_remap_rewrite_drops_old_lines() -> None:
-    # Old lines 5-6 rewritten as one line: they drop out, later lines move up by one.
-    assert remap_lines({4, 5, 6, 7}, [Hunk(5, 2, 5, 1)]) == {4, 6}
+def test_remap_rewrite_maps_onto_new_lines() -> None:
+    # Old lines 5-6 rewritten as one line: either maps onto new line 5, line 7 moves up.
+    assert remap_lines({4, 6, 7}, [Hunk(5, 2, 5, 1)]) == {4, 5, 6}
+    assert remap_lines({4, 7}, [Hunk(5, 2, 5, 1)]) == {4, 6}
 
 
 def test_remap_deletion_and_several_hunks() -> None:
     hunks = [Hunk(2, 1, 1, 0), Hunk(10, 0, 10, 3)]  # delete line 2, add 3 after old 10
-    assert remap_lines({1, 2, 3, 10, 11}, hunks) == {1, 2, 9, 13}
+    assert remap_lines({1, 2, 3, 10, 11}, hunks) == {1, 2, 9, 10, 11, 12, 13}
     assert remap_lines({7}, []) == {7}
 
 
@@ -84,6 +86,9 @@ def test_coverage_order_uses_remapped_previous_coverage() -> None:
     hunks = {"m.py": [Hunk(0, 0, 1, 1)]}
     assert coverage_order(c, prev, hunks) == ["t3", "t1", "t2"]
     assert coverage_order(c, None, None) == ["t1", "t2", "t3"]
+    # Mutants sit on changed lines, so a rewritten line must keep the tests that ran it.
+    rewritten = commit("c", changed={"m.py": {5}})
+    assert coverage_order(rewritten, prev, {"m.py": [Hunk(5, 2, 5, 1)]})[:2] == ["t3", "t1"]
 
 
 def test_random_is_seeded_by_commit() -> None:
@@ -133,21 +138,28 @@ def test_load_from_dataset(tmp_path: Path) -> None:
             "mutants": [mrow("a", "m1", "new", 1), mrow("a", "m2", "modified", 0)],
             "kills": [{"repo": "r", "sha": "a", "mutant_id": "m1", "test_id": "t::z"}],
             "coverage": [
-                {"repo": "r", "sha": "a", "test_id": "t::z", "file": "m.py", "lines": "3-4"}
+                {"repo": "r", "sha": "a", "test_id": "t::z", "file": "m.py", "lines": "3-4"},
+                {"repo": "r", "sha": "a", "test_id": "t::z", "file": "n.py", "lines": "1"},
             ],
         },
     )
     write_shard(tmp_path / "s" / "b", {"commits": [crow("b", 1, False)]})
+    write_shard(
+        tmp_path / "s" / "c",
+        {"commits": [crow("c", 2, True)], "mutants": [mrow("c", "m3", "new", 0)]},
+    )
     repos = [{"repo": "r", "url": "u", "branch": "main", "config_hash": "h"}]
-    merge([tmp_path / "s" / "a", tmp_path / "s" / "b"], repos, tmp_path / "v1", {})
+    merge([tmp_path / "s" / x for x in "abc"], repos, tmp_path / "v1", {})
 
-    [c] = load(tmp_path / "v1")  # b has no clean baseline
+    c, after = load(tmp_path / "v1")  # b has no clean baseline
+    assert after.sha == "c"
+    assert after.coverage == {}  # no commit after c reads it
     assert (c.sha, c.overhead) == ("a", 1.5)
     assert c.tests == {"t::z": 0.5}  # the flaky test is left out
     assert c.mutants == {"m1": "new"}  # m2 was caught by nothing
     assert c.killers == {"m1": {"t::z"}}
     assert c.changed == {"m.py": {4}}
-    assert c.coverage == {"t::z": {"m.py": {3, 4}}}
+    assert c.coverage == {"t::z": {"m.py": {3, 4}}}  # n.py: c did not change it
 
 
 def test_git_hunks(tmp_path: Path) -> None:

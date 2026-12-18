@@ -1,7 +1,9 @@
 """Run a project's pytest suite and read back what happened to each test."""
 
 import os
+import signal
 import subprocess
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping, Sequence
@@ -88,6 +90,47 @@ def suite_env(cfg: RepoConfig, workdir: Path, pythonpath: str | None) -> dict[st
     return env
 
 
+def _kill_tree(proc: subprocess.Popen[bytes]) -> None:
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
+    else:
+        os.killpg(proc.pid, signal.SIGKILL)
+    proc.kill()
+
+
+def run_tree(
+    cmd: Sequence[str], cwd: Path, env: Mapping[str, str] | None, timeout: float
+) -> subprocess.CompletedProcess[str]:
+    """`subprocess.run` with captured text output that kills the whole process tree on timeout.
+
+    On Windows a venv's python.exe is a launcher that starts the real interpreter as a
+    child, and tests start processes of their own. Anything left alive that holds an
+    output pipe makes the call wait for it: a mutant with a 30 s timeout once ran for
+    4.3 hours. So the tree is killed, and output goes to files, not pipes, because
+    `taskkill /T` misses orphans whose parent has already exited.
+    """
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        proc = subprocess.Popen(
+            list(cmd),
+            cwd=cwd,
+            env=dict(env) if env is not None else None,
+            stdout=out,
+            stderr=err,
+            start_new_session=os.name != "nt",  # own process group, for killpg
+        )
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _kill_tree(proc)
+            proc.wait()
+            raise
+        texts: list[str] = []
+        for fh in (out, err):
+            fh.seek(0)
+            texts.append(fh.read().decode("utf-8", errors="replace"))
+    return subprocess.CompletedProcess(list(cmd), proc.returncode, texts[0], texts[1])
+
+
 def run_suite(
     python: Path,
     cfg: RepoConfig,
@@ -101,15 +144,11 @@ def run_suite(
     cmd = pytest_command(python, cfg, workdir, junit) + list(extra_args)
     t0 = time.perf_counter()
     try:
-        proc = subprocess.run(
+        proc = run_tree(
             cmd,
-            cwd=workdir,
-            env=dict(env) if env is not None else suite_env(cfg, workdir, pythonpath),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=cfg.timeout,
+            workdir,
+            env if env is not None else suite_env(cfg, workdir, pythonpath),
+            cfg.timeout,
         )
     except subprocess.TimeoutExpired:
         return SuiteRun("timeout", None, time.perf_counter() - t0)
