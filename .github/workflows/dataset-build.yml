@@ -1,0 +1,144 @@
+name: dataset-build
+
+# Started by hand. The defaults are the pilot: 10 commits of each repo.
+# If a shard fails or runs out of time, "Re-run failed jobs" carries on from what it finished.
+on:
+  workflow_dispatch:
+    inputs:
+      repos:
+        description: Config names in repos/, separated by spaces
+        default: click marshmallow more-itertools networkx
+      commits:
+        description: Latest commits per repo
+        default: "10"
+      minutes:
+        description: Estimated work per shard, in minutes
+        default: "120"
+      workers:
+        description: Commits built at the same time in one job
+        default: "3"
+
+# Build jobs install and run years of third-party code: read-only token, no secrets, no shared cache.
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash # turns on pipefail, so a failure before `| tee` is not hidden
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      sha256: ${{ steps.plan.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+          version: "0.9.24"
+      - run: uv sync --locked --no-dev
+      - id: plan
+        env:
+          REPOS: ${{ inputs.repos }}
+          COMMITS: ${{ inputs.commits }}
+          MINUTES: ${{ inputs.minutes }}
+        run: |
+          read -ra repos <<< "$REPOS"
+          uv run --no-sync ctm plan-shards "${repos[@]}" --commits "$COMMITS" --minutes "$MINUTES" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "matrix=$(jq -c .matrix plan.json)" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum plan.json | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plan
+          path: plan.json
+          retention-days: 14
+          overwrite: true
+
+  shard:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    name: ${{ matrix.repo }} ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+          version: "0.9.24"
+      - run: uv sync --locked --no-dev
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plan
+          path: plan # never over the checkout: the plan must not be able to replace code
+      - name: Check that no build job swapped the plan
+        env:
+          PLAN_SHA256: ${{ needs.plan.outputs.sha256 }}
+        run: echo "$PLAN_SHA256  plan/plan.json" | sha256sum --check
+      - name: Fetch what an earlier attempt finished
+        if: github.run_attempt > 1
+        continue-on-error: true # the earlier attempt may have stopped before its upload
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: shard-${{ matrix.repo }}-${{ matrix.shard }}
+          path: run/shard-${{ matrix.repo }}-${{ matrix.shard }}
+      - name: Build
+        timeout-minutes: 330 # leaves time to upload before the 6-hour job limit
+        env:
+          REPO: ${{ matrix.repo }}
+          SHARD: ${{ matrix.shard }}
+          WORKERS: ${{ inputs.workers }}
+        run: uv run --no-sync ctm build-shard plan/plan.json "$REPO" "$SHARD" --workers "$WORKERS"
+      - name: Keep finished commits and mutants
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shard-${{ matrix.repo }}-${{ matrix.shard }}
+          path: run/shard-${{ matrix.repo }}-${{ matrix.shard }}
+          retention-days: 1
+          overwrite: true
+
+  merge:
+    needs: [plan, shard]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+          version: "0.9.24"
+      - run: uv sync --locked --no-dev
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plan
+          path: plan # never over the checkout: the plan must not be able to replace code
+      - name: Check that no build job swapped the plan
+        env:
+          PLAN_SHA256: ${{ needs.plan.outputs.sha256 }}
+        run: echo "$PLAN_SHA256  plan/plan.json" | sha256sum --check
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: shard-*
+          path: run # one folder per shard, so no job can write into another's
+      - run: uv run --no-sync ctm merge plan/plan.json run dataset
+      - run: uv run --no-sync ctm validate dataset
+      - run: uv run --no-sync python scripts/dataset_stats.py dataset | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dataset
+          path: dataset
+          retention-days: 14
+          overwrite: true

@@ -1,15 +1,20 @@
 """Command line entry point: `ctm`."""
 
+import json
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
 from ctm import __version__
+from ctm.build import ShardError, build_shards, merge_repos
 from ctm.build import build as build_dataset
 from ctm.config import load_config
 from ctm.history import ensure_clone, first_parent_commits, sample_evenly
+from ctm.label import Cache
 from ctm.screen import commit_by_sha, read_records, report, run_screen, summarize
+from ctm.shards import plan_shards, planned_commits
+from ctm.validate import validate as find_problems
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
@@ -82,3 +87,75 @@ def build(
     out = (out or Path("data/dataset") / cfg.name).resolve()
     manifest = build_dataset(clone, cfg, chosen, out, work, workers, typer.echo)
     typer.echo(f"rows: {manifest['rows']}")
+
+
+@app.command("plan-shards")
+def plan_shards_command(
+    repos: Annotated[list[str], typer.Argument(help="Config names in repos/.")],
+    commits: Annotated[int, typer.Option(min=1, help="The latest N commits per repo.")] = 300,
+    minutes: Annotated[int, typer.Option(min=1, help="Work per shard, run one by one.")] = 120,
+    out: Annotated[Path, typer.Option(help="Plan file.")] = Path("plan.json"),
+    work: Annotated[Path, typer.Option(help="Clones.")] = Path(".work"),
+) -> None:
+    """Fix the commits to build and split them into balanced shards."""
+    configs = [load_config(r) for r in repos]
+    clones = [(c, ensure_clone(c.url, work.resolve() / "clones" / c.name)) for c in configs]
+    plan = plan_shards(clones, commits, minutes * 60)
+    out.write_text(json.dumps(plan, indent=1), encoding="utf-8")
+    for name, chosen in plan["repos"].items():
+        mutants, jobs = sum(c["mutants"] for c in chosen), len({c["shard"] for c in chosen})
+        typer.echo(f"{name}: {len(chosen)} commits, {mutants} mutants, {jobs} shards")
+
+
+@app.command("build-shard")
+def build_shard(
+    plan: Annotated[Path, typer.Argument(help="File from plan-shards.")],
+    repo: str,
+    shard: int,
+    workers: Annotated[int, typer.Option(min=1)] = 2,
+    out: Annotated[Path, typer.Option(help="Gets a folder shard-<repo>-<shard>.")] = Path("run"),
+    work: Annotated[Path, typer.Option(help="Clone, work trees, environments.")] = Path(".work"),
+) -> None:
+    """Build one shard of a plan. Run it again on the same folder to resume."""
+    cfg, work, out = load_config(repo), work.resolve(), out.resolve()
+    chosen = planned_commits(json.loads(plan.read_text(encoding="utf-8")), cfg.name, shard)
+    clone = ensure_clone(cfg.url, work / "clones" / cfg.name)
+    mine = out / f"shard-{cfg.name}-{shard}"  # one folder per job: finished commits, mutant cache
+    cache = Cache(mine / "cache")
+    build_shards(clone, cfg, chosen, mine / "shards", cache, work, workers, typer.echo)
+
+
+@app.command()
+def merge(
+    plan: Annotated[Path, typer.Argument(help="File from plan-shards.")],
+    run: Annotated[Path, typer.Argument(help="Folder holding all jobs' shards.")],
+    out: Annotated[Path, typer.Argument(help="Dataset folder to write.")],
+) -> None:
+    """Merge every shard of a plan into one dataset."""
+    data = json.loads(plan.read_text(encoding="utf-8"))
+    parts = [
+        (
+            load_config(name),
+            planned_commits(data, name),
+            # Each commit is read only from the job it was planned for.
+            [run / f"shard-{name}-{c['shard']}" / "shards" / c["sha"] for c in commits],
+        )
+        for name, commits in sorted(data["repos"].items())
+    ]
+    try:
+        manifest = merge_repos(parts, out)
+    except ShardError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"rows: {manifest['rows']}")
+
+
+@app.command()
+def validate(folder: Annotated[Path, typer.Argument(help="Dataset folder.")]) -> None:
+    """Check a dataset's files, schema, counts and cross-references."""
+    problems = find_problems(folder)
+    for problem in problems:
+        typer.echo(problem, err=True)
+    if problems:
+        raise typer.Exit(1)
+    typer.echo(f"{folder}: valid")

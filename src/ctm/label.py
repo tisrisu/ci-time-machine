@@ -19,7 +19,6 @@ from ctm.mutate import file_mutants
 from ctm.runner import SuiteRun
 
 LABEL_VERSION = 1  # bump when labelling changes meaning; old cache entries are then ignored
-MUTANT_CAP = 200
 TIMEOUT_FACTOR = 3
 TIMEOUT_MIN = 30
 
@@ -57,9 +56,9 @@ def mutant_id(repo: str, sha: str, file: str, line: int, operator: str, after: s
 
 
 def plan_mutants(
-    tree: Path, repo: str, sha: str, kinds: Mapping[str, Mapping[int, str]]
+    tree: Path, repo: str, sha: str, kinds: Mapping[str, Mapping[int, str]], cap: int
 ) -> list[PlannedMutant]:
-    """All mutants on the changed lines, capped at MUTANT_CAP by a sample seeded with the sha."""
+    """All mutants on the changed lines, at most `cap` of them, by a sample seeded with the sha."""
     planned: list[PlannedMutant] = []
     for file in sorted(kinds):
         path = tree / file
@@ -81,8 +80,8 @@ def plan_mutants(
                     m.source,
                 )
             )
-    if len(planned) > MUTANT_CAP:
-        keep = set(random.Random(sha).sample(range(len(planned)), MUTANT_CAP))
+    if len(planned) > cap:
+        keep = set(random.Random(sha).sample(range(len(planned)), cap))
         planned = [p for i, p in enumerate(planned) if i in keep]
     return planned
 

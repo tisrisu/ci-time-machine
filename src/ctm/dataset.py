@@ -17,6 +17,7 @@ import pyarrow.parquet as pq
 from ctm import __version__
 
 SCHEMA_VERSION = 1
+ROW_GROUP = 1_000_000
 
 _S, _I, _F, _B = pa.string(), pa.int64(), pa.float64(), pa.bool_()
 
@@ -27,7 +28,7 @@ SCHEMAS: dict[str, pa.Schema] = {
             ("repo", _S),
             ("sha", _S),
             ("parent", _S),
-            ("position", _I),  # index in first-parent order of the sampled range
+            ("position", _I),  # index in the branch's full first-parent history
             ("committed_at", _S),
             ("changed_files", _I),
             ("changed_lines", _I),
@@ -122,23 +123,34 @@ def sha256_file(path: Path) -> str:
 def merge(
     shards: Sequence[Path], repos: Sequence[Row], out: Path, extra: Mapping[str, object]
 ) -> dict[str, object]:
-    """Merge finished shards (in commit order) into `out/<table>.parquet` plus manifest.json."""
+    """Merge finished shards (by repo, in commit order) into `out/<table>.parquet` plus
+    manifest.json. Written in row groups of about ROW_GROUP rows, so memory stays bounded."""
     out.mkdir(parents=True, exist_ok=True)
     counts: dict[str, int] = {}
     files: dict[str, str] = {}
+
+    def order(shard: Path) -> tuple[str, int]:
+        [row] = read(shard, "commits").select(["repo", "position"]).to_pylist()
+        return row["repo"], row["position"]
+
+    by_commit = sorted(shards, key=order)
     for name in TABLES:
-        if name == "repos":
-            table = to_table(name, repos)
-        else:
-            parts = [read(s, name) for s in shards]
-            table = pa.concat_tables(parts) if parts else to_table(name, [])
-            if name == "commits":
-                table = table.sort_by(  # pyright: ignore[reportUnknownMemberType]
-                    [("repo", "ascending"), ("position", "ascending")]
-                )
         path = out / f"{name}.parquet"
-        pq.write_table(table, path)  # pyright: ignore[reportUnknownMemberType]
-        counts[name] = table.num_rows
+        if name == "repos":
+            tables = iter([to_table(name, repos)])
+        else:
+            tables = (read(s, name) for s in by_commit)
+        counts[name] = 0
+        with pq.ParquetWriter(path, SCHEMAS[name]) as writer:
+            group: list[pa.Table] = []
+            for table in tables:
+                group.append(table)
+                counts[name] += table.num_rows
+                if sum(t.num_rows for t in group) >= ROW_GROUP:
+                    writer.write_table(pa.concat_tables(group))
+                    group = []
+            if group:
+                writer.write_table(pa.concat_tables(group))
         files[path.name] = sha256_file(path)
     manifest: dict[str, object] = {
         "schema_version": SCHEMA_VERSION,
@@ -190,8 +202,6 @@ def compare_builds(a: Path, b: Path) -> dict[str, object]:
 
     def rows(folder: Path, name: str) -> list[Row]:
         table = without_timing(read(folder, name))
-        if "position" in table.column_names:  # index within its own build's commit list
-            table = table.drop_columns(["position"])
         return table.filter(pc.is_in(table["sha"], keep)).to_pylist()  # pyright: ignore[reportUnknownMemberType]
 
     status_a = {r["mutant_id"]: r["status"] for r in rows(a, "mutants")}

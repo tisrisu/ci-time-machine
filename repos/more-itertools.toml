@@ -4,3 +4,4 @@ branch = "master"
 source_dirs = ["more_itertools"]
 import_root = "."
 test_dirs = ["tests"]
+suite_seconds = 14

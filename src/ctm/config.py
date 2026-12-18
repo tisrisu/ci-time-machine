@@ -34,6 +34,8 @@ class RepoConfig:
     timeout: int = 600
     # Long suites: a mutant runs only the test files that cover its line.
     select_by_coverage: bool = False
+    mutant_cap: int = 200  # per commit; above it, a sample seeded with the sha
+    suite_seconds: int = 10  # typical clean run, only used to balance shards
 
 
 def _check(key: str, value: object, default: object) -> object:

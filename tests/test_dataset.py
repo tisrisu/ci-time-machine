@@ -97,10 +97,9 @@ def test_compare_builds(tmp_path: Path) -> None:
         shards: list[Path] = []
         for sha in ["a", "b"] if extra else ["a"]:
             rows = [mutant_row(sha, mid, seconds) | {"status": st} for mid, st in statuses.items()]
-            position = ord(sha) if extra else 0  # a smaller build numbers its commits from 0
             write_shard(
                 tmp_path / name / sha,
-                {"commits": [commit_row(sha, position, seconds)], "mutants": rows},
+                {"commits": [commit_row(sha, ord(sha), seconds)], "mutants": rows},
             )
             shards.append(tmp_path / name / sha)
         merge(shards, repos, tmp_path / name / "v1", {})

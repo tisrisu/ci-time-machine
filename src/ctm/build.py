@@ -21,12 +21,11 @@ from ctm.coverage import (
     read_coverage,
     to_ranges,
 )
-from ctm.dataset import Row, merge, shard_done, write_shard
+from ctm.dataset import Row, merge, read, shard_done, write_shard
 from ctm.envs import install_packages, prepare
 from ctm.history import Commit, changed_lines, git, worktree
 from ctm.label import (
     LABEL_VERSION,
-    MUTANT_CAP,
     TIMEOUT_FACTOR,
     TIMEOUT_MIN,
     Cache,
@@ -36,6 +35,10 @@ from ctm.label import (
     plan_mutants,
 )
 from ctm.runner import Baseline, SuiteRun, run_suite, run_tree
+
+
+class ShardError(RuntimeError):
+    pass
 
 
 def config_hash(cfg: RepoConfig) -> str:
@@ -50,22 +53,24 @@ def _run_quiet(cmd: list[str], cwd: Path, env: dict[str, str], timeout: int) -> 
     return proc.returncode == 0
 
 
+def source_changes(repo: Path, cfg: RepoConfig, commit: Commit) -> dict[str, dict[int, str]]:
+    """Changed source lines of a commit, tests left out: the lines that get mutants."""
+    changed = changed_lines(repo, commit.sha, commit.parent, cfg.source_dirs)
+    return {f: k for f, k in changed.items() if not is_test_path(f)}
+
+
 def build_commit(
-    clone: Path, cfg: RepoConfig, commit: Commit, position: int, slot: Path, cache: Cache
+    clone: Path, cfg: RepoConfig, commit: Commit, slot: Path, cache: Cache
 ) -> dict[str, list[Row]]:
     """All dataset rows for one commit."""
     tree = worktree(clone, slot / "tree", commit.sha)
-    kinds = {
-        f: k
-        for f, k in changed_lines(tree, commit.sha, commit.parent, cfg.source_dirs).items()
-        if not is_test_path(f)
-    }
+    kinds = source_changes(tree, cfg, commit)
     env = prepare(tree, cfg, commit.time, slot / "venv")
     row: Row = {
         "repo": cfg.name,
         "sha": commit.sha,
         "parent": commit.parent,
-        "position": position,
+        "position": commit.position,
         "committed_at": commit.time.isoformat(),
         "changed_files": len(kinds),
         "changed_lines": sum(len(k) for k in kinds.values()),
@@ -127,7 +132,7 @@ def build_commit(
     mutants_rows: list[Row] = []
     kills: list[Row] = []
     if base.ok:
-        planned = plan_mutants(tree, cfg.name, commit.sha, kinds)
+        planned = plan_mutants(tree, cfg.name, commit.sha, kinds, cfg.mutant_cap)
         selector: Callable[[PlannedMutant], list[str] | None] | None = None
         if cfg.select_by_coverage and coverage:
             selector = lambda m: covering_test_files(coverage, files_of, m.file, m.line)  # noqa: E731
@@ -167,30 +172,28 @@ def build_commit(
     }
 
 
-def build(
+def build_shards(
     clone: Path,
     cfg: RepoConfig,
     commits: Sequence[Commit],
-    out: Path,
+    shards: Path,
+    cache: Cache,
     work: Path,
     workers: int,
     echo: Callable[[str], object] = print,
-) -> dict[str, object]:
-    """Build missing shards with `workers` isolated slots, then merge everything."""
-    shards = out / "shards"
-    cache = Cache(work / "cache" / cfg.name)
-    todo = [(i, c) for i, c in enumerate(commits) if not shard_done(shards / c.sha)]
-    echo(f"{cfg.name}: {len(todo)} commits to build ({len(commits) - len(todo)} already done)")
+) -> None:
+    """Build the missing commits into `<shards>/<sha>` with `workers` isolated slots."""
+    queue = [c for c in commits if not shard_done(shards / c.sha)]
+    echo(f"{cfg.name}: {len(queue)} commits to build ({len(commits) - len(queue)} already done)")
     free = [work / cfg.name / f"b{i}" for i in range(workers)]
     for slot in free:
         slot.mkdir(parents=True, exist_ok=True)
     with cf.ThreadPoolExecutor(workers) as pool:
         pending: dict[cf.Future[dict[str, list[Row]]], tuple[Commit, Path]] = {}
-        queue = list(todo)
         while queue or pending:
             while queue and free:
-                (position, commit), slot = queue.pop(0), free.pop()
-                fut = pool.submit(build_commit, clone, cfg, commit, position, slot, cache)
+                commit, slot = queue.pop(0), free.pop()
+                fut = pool.submit(build_commit, clone, cfg, commit, slot, cache)
                 pending[fut] = (commit, slot)
             finished, _ = cf.wait(pending, return_when=cf.FIRST_COMPLETED)
             for fut in finished:
@@ -204,17 +207,65 @@ def build(
                     f" baseline={row['baseline_ok']} tests={row['tests']}"
                     f" mutants={row['mutants']} clean={row['tree_clean']}"
                 )
+
+
+def check_shard(folder: Path, repo: str, commit: Commit) -> None:
+    """A shard may only hold rows of its own commit. Shards come from jobs that ran old
+    third-party code, so one job must not be able to write another commit's results."""
+    rows = read(folder, "commits").to_pylist()
+    found = [(r["repo"], r["sha"], r["parent"], r["position"]) for r in rows]
+    ok = found == [(repo, commit.sha, commit.parent, commit.position)]
+    for name in ("tests", "mutants", "kills", "coverage"):
+        table = read(folder, name)
+        ok = ok and set(table["repo"].unique().to_pylist()) <= {repo}
+        ok = ok and set(table["sha"].unique().to_pylist()) <= {commit.sha}
+    if not ok:
+        raise ShardError(f"{folder}: rows of another commit than {repo} {commit.sha}")
+
+
+def merge_repos(
+    parts: Sequence[tuple[RepoConfig, Sequence[Commit], Sequence[Path]]], out: Path
+) -> dict[str, object]:
+    """Merge finished shards into one dataset: per repo its commits and each one's folder."""
+    shards = [
+        (cfg.name, c, at) for cfg, cs, folders in parts for c, at in zip(cs, folders, strict=True)
+    ]
+    missing = [f"{name} {c.sha}" for name, c, at in shards if not shard_done(at)]
+    if missing:
+        raise ShardError(f"{len(missing)} commits not built: {', '.join(missing[:5])}")
+    for name, c, at in shards:
+        check_shard(at, name, c)
     repos = [
         {"repo": cfg.name, "url": cfg.url, "branch": cfg.branch, "config_hash": config_hash(cfg)}
+        for cfg, _, _ in parts
     ]
     extra = {
-        "repo": cfg.name,
-        "commits": len(commits),
-        "first_commit": commits[0].sha if commits else None,
-        "last_commit": commits[-1].sha if commits else None,
+        "repos": {
+            cfg.name: {
+                "commits": len(commits),
+                "first_commit": commits[0].sha,
+                "last_commit": commits[-1].sha,
+                "mutant_cap": cfg.mutant_cap,
+            }
+            for cfg, commits, _ in parts
+        },
         "label_version": LABEL_VERSION,
-        "mutant_cap": MUTANT_CAP,
         "mutant_sample_seed": "random.Random(commit sha)",
         "mutant_timeout": f"max({TIMEOUT_MIN} s, {TIMEOUT_FACTOR} x baseline wall time)",
     }
-    return merge([shards / c.sha for c in commits], repos, out / "v1", extra)
+    return merge([at for _, _, at in shards], repos, out, extra)
+
+
+def build(
+    clone: Path,
+    cfg: RepoConfig,
+    commits: Sequence[Commit],
+    out: Path,
+    work: Path,
+    workers: int,
+    echo: Callable[[str], object] = print,
+) -> dict[str, object]:
+    """Build one repo on this machine: missing shards, then the merged dataset."""
+    cache = Cache(work / "cache" / cfg.name)
+    build_shards(clone, cfg, commits, out / "shards", cache, work, workers, echo)
+    return merge_repos([(cfg, commits, [out / "shards" / c.sha for c in commits])], out / "v1")

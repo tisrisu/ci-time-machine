@@ -25,6 +25,7 @@ name = "ci-time-machine"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "duckdb" },
     { name = "packaging" },
     { name = "pyarrow" },
     { name = "typer" },
@@ -32,7 +33,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "duckdb" },
     { name = "hypothesis" },
     { name = "pyarrow-stubs" },
     { name = "pyright" },
@@ -46,6 +46,7 @@ report = [
 
 [package.metadata]
 requires-dist = [
+    { name = "duckdb", specifier = ">=2.0.1" },
     { name = "packaging", specifier = ">=26.4" },
     { name = "pyarrow", specifier = ">=26.0.1" },
     { name = "typer", specifier = ">=0.29.3" },
@@ -53,7 +54,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "duckdb", specifier = ">=2.0.1" },
     { name = "hypothesis", specifier = ">=6.173.3" },
     { name = "pyarrow-stubs", specifier = ">=20.0.0.20261214" },
     { name = "pyright", specifier = ">=1.1.414" },
