@@ -73,7 +73,8 @@ def parse_junit(path: Path) -> dict[str, TestResult]:
 
 def pytest_command(python: Path, cfg: RepoConfig, workdir: Path, junit: Path) -> list[str]:
     cmd = [str(python), "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly"]
-    cmd += [f"--junitxml={junit}", *cfg.pytest_args]
+    # Formatting thousands of tracebacks made mutants that break everything time out.
+    cmd += ["--tb=no", f"--junitxml={junit}", *cfg.pytest_args]
     for test in cfg.deselect:
         cmd += ["--deselect", test]
     cmd += [d for d in cfg.test_dirs if (workdir / d).exists()]

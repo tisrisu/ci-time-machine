@@ -94,13 +94,20 @@ def plan_shards_command(
     repos: Annotated[list[str], typer.Argument(help="Config names in repos/.")],
     commits: Annotated[int, typer.Option(min=1, help="The latest N commits per repo.")] = 300,
     minutes: Annotated[int, typer.Option(min=1, help="Work per shard, run one by one.")] = 120,
+    base: Annotated[
+        Path | None, typer.Option(help="Plan only commits after the ones in this dataset.")
+    ] = None,
     out: Annotated[Path, typer.Option(help="Plan file.")] = Path("plan.json"),
     work: Annotated[Path, typer.Option(help="Clones.")] = Path(".work"),
 ) -> None:
     """Fix the commits to build and split them into balanced shards."""
     configs = [load_config(r) for r in repos]
     clones = [(c, ensure_clone(c.url, work.resolve() / "clones" / c.name)) for c in configs]
-    plan = plan_shards(clones, commits, minutes * 60)
+    after = None
+    if base is not None:
+        ranges = json.loads((base / "manifest.json").read_text(encoding="utf-8"))["repos"]
+        after = {name: r["last_commit"] for name, r in ranges.items()}
+    plan = plan_shards(clones, commits, minutes * 60, after)
     out.write_text(json.dumps(plan, indent=1), encoding="utf-8")
     for name, chosen in plan["repos"].items():
         mutants, jobs = sum(c["mutants"] for c in chosen), len({c["shard"] for c in chosen})
@@ -130,6 +137,7 @@ def merge(
     plan: Annotated[Path, typer.Argument(help="File from plan-shards.")],
     run: Annotated[Path, typer.Argument(help="Folder holding all jobs' shards.")],
     out: Annotated[Path, typer.Argument(help="Dataset folder to write.")],
+    base: Annotated[Path | None, typer.Option(help="Earlier dataset to add to.")] = None,
 ) -> None:
     """Merge every shard of a plan into one dataset."""
     data = json.loads(plan.read_text(encoding="utf-8"))
@@ -143,7 +151,7 @@ def merge(
         for name, commits in sorted(data["repos"].items())
     ]
     try:
-        manifest = merge_repos(parts, out)
+        manifest = merge_repos(parts, out, base)
     except ShardError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from exc

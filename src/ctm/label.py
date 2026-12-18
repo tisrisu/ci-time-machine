@@ -18,9 +18,9 @@ from ctm.coverage import IMPORT, Coverage
 from ctm.mutate import file_mutants
 from ctm.runner import SuiteRun
 
-LABEL_VERSION = 1  # bump when labelling changes meaning; old cache entries are then ignored
+LABEL_VERSION = 2  # bump when labelling changes meaning; old cache entries are then ignored
 TIMEOUT_FACTOR = 3
-TIMEOUT_MIN = 30
+TIMEOUT_MIN = 60
 
 
 @dataclass(frozen=True)

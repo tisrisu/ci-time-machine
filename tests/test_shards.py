@@ -14,7 +14,7 @@ from ctm import build as build_module
 from ctm.build import ShardError, build, build_shards, merge_repos
 from ctm.cli import app
 from ctm.config import RepoConfig
-from ctm.dataset import Row, read, sha256_file, to_table, write_shard
+from ctm.dataset import TABLES, Row, read, sha256_file, to_table, write_shard
 from ctm.history import Commit, first_parent_commits
 from ctm.label import Cache
 from ctm.shards import assign, count_mutants, plan_shards, planned_commits
@@ -81,6 +81,22 @@ def test_plan_refuses_too_many_jobs(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr("ctm.shards.MAX_JOBS", 2)
     with pytest.raises(ValueError, match="limit is 2"):
         plan_shards([(RepoConfig(name="tiny", url="u"), clone)], 5, 1)
+
+
+def test_plan_after_an_earlier_dataset(tmp_path: Path) -> None:
+    clone = make_clone(tmp_path)
+    cfg = RepoConfig(name="tiny", url="u")
+    commits = first_parent_commits(clone, "origin/main")
+
+    def grow(last: str, limit: int = 100) -> list[int]:
+        plan = plan_shards([(cfg, clone)], limit, 600, {"tiny": last})
+        return [c.position for c in planned_commits(plan, "tiny")] if plan["repos"] else []
+
+    assert grow(commits[1].sha) == [3, 4, 5]
+    assert grow(commits[1].sha, 2) == [3, 4]  # the oldest first: no gap
+    assert grow(commits[-1].sha) == []
+    with pytest.raises(ValueError, match="no longer on main"):
+        grow("gone")
 
 
 def fake_commit(
@@ -280,3 +296,47 @@ def test_cli_plan_build_merge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         assert ctm("build-shard", "plan.json", "tiny", str(job["shard"]))[0] == 0
     assert ctm("merge", "plan.json", "run", "data")[0] == 0
     assert ctm("validate", "data") == (0, "data: valid\n")
+    code, output = ctm("plan-shards", "tiny", "--base", "data", "--out", "next.json")
+    assert (code, output) == (0, "")  # nothing new since
+
+
+def test_merge_refuses_a_changed_commit_date(tmp_path: Path) -> None:
+    clone = make_clone(tmp_path)
+    cfg = RepoConfig(name="r", url="u")
+    commit = first_parent_commits(clone, "origin/main")[0]
+    tables = fake_commit(clone, cfg, commit, tmp_path, Cache(tmp_path))
+    tables["commits"][0]["committed_at"] = "| text |"  # would end up in the release notes
+    write_shard(tmp_path / "s", tables)
+    with pytest.raises(ShardError, match="rows of another commit"):
+        merge_repos([(cfg, [commit], [tmp_path / "s"])], tmp_path / "bad")
+
+
+def test_growth_keeps_old_rows_and_adds_new_commits(tmp_path: Path) -> None:
+    clone = make_clone(tmp_path)
+    commits = first_parent_commits(clone, "origin/main")
+    configs = [RepoConfig(name=n, url="u") for n in ("aa", "bb")]
+
+    def part(cfg: RepoConfig, chosen: list[Commit]) -> tuple[RepoConfig, list[Commit], list[Path]]:
+        folders = [tmp_path / cfg.name / c.sha for c in chosen]
+        for c, at in zip(chosen, folders, strict=True):
+            write_shard(at, fake_commit(clone, cfg, c, at, Cache(tmp_path)))
+        return cfg, chosen, folders
+
+    v1, v2 = tmp_path / "v1", tmp_path / "v2"
+    merge_repos([part(c, commits[:3]) for c in configs], v1)
+    manifest = merge_repos([part(configs[0], commits[3:])], v2, v1)  # bb has nothing new
+    assert validate(v2) == []
+    for name in TABLES:
+        before = read(v1, name)
+        assert read(v2, name).slice(0, before.num_rows).equals(before)
+    assert manifest["repos"] == {
+        "aa": {"commits": 5, "first_commit": commits[0].sha, "last_commit": commits[4].sha,
+               "mutant_cap": 200},
+        "bb": {"commits": 3, "first_commit": commits[0].sha, "last_commit": commits[2].sha,
+               "mutant_cap": 200},
+    }  # fmt: skip
+
+    path = v1 / "manifest.json"
+    path.write_text(path.read_text().replace('"label_version": 2', '"label_version": 1'))
+    with pytest.raises(ShardError, match="another version"):
+        merge_repos([part(configs[0], commits[3:])], v2, v1)

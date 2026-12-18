@@ -17,6 +17,31 @@ on:
       workers:
         description: Commits built at the same time in one job
         default: "3"
+      grow:
+        description: Add only commits newer than the latest release, which the result includes
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      repos:
+        type: string
+        default: click marshmallow more-itertools networkx
+      commits:
+        type: string
+        default: "10"
+      minutes:
+        type: string
+        default: "120"
+      workers:
+        type: string
+        default: "3"
+      grow:
+        type: boolean
+        default: false
+    outputs:
+      new_commits:
+        description: Whether there was anything to build
+        value: ${{ jobs.plan.outputs.new_commits }}
 
 # Build jobs install and run years of third-party code: read-only token, no secrets, no shared cache.
 permissions:
@@ -33,6 +58,8 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       sha256: ${{ steps.plan.outputs.sha256 }}
+      new_commits: ${{ steps.plan.outputs.new_commits }}
+      base: ${{ steps.base.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,16 +69,29 @@ jobs:
           enable-cache: false
           version: "0.9.24"
       - run: uv sync --locked --no-dev
+      - id: base
+        name: Fetch the latest release
+        if: inputs.grow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release list --limit 200 --json tagName \
+            -q '[.[].tagName | select(startswith("dataset-v"))][0] // ""')
+          test -n "$tag" || { echo "No dataset release to add to yet"; exit 1; }
+          gh release download "$tag" --dir base --pattern manifest.json
+          echo "tag=$tag" | tee -a "$GITHUB_OUTPUT"
       - id: plan
         env:
+          BASE: ${{ inputs.grow && '--base base' || '' }}
           REPOS: ${{ inputs.repos }}
           COMMITS: ${{ inputs.commits }}
           MINUTES: ${{ inputs.minutes }}
         run: |
           read -ra repos <<< "$REPOS"
-          uv run --no-sync ctm plan-shards "${repos[@]}" --commits "$COMMITS" --minutes "$MINUTES" \
+          uv run --no-sync ctm plan-shards "${repos[@]}" --commits "$COMMITS" --minutes "$MINUTES" $BASE \
             | tee -a "$GITHUB_STEP_SUMMARY"
           echo "matrix=$(jq -c .matrix plan.json)" >> "$GITHUB_OUTPUT"
+          echo "new_commits=$(jq '.matrix.include | length > 0' plan.json)" >> "$GITHUB_OUTPUT"
           echo "sha256=$(sha256sum plan.json | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -62,6 +102,7 @@ jobs:
 
   shard:
     needs: plan
+    if: needs.plan.outputs.new_commits == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 350
     strategy:
@@ -132,8 +173,18 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: shard-*
-          path: run # one folder per shard, so no job can write into another's
-      - run: uv run --no-sync ctm merge plan/plan.json run dataset
+          path: run # one folder per shard; merge takes each commit from its planned shard
+      - name: Fetch the release this build adds to
+        if: inputs.grow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.base }}
+        run: |
+          gh release download "$TAG" --dir base
+          uv run --no-sync ctm validate base
+      - env:
+          BASE: ${{ inputs.grow && '--base base' || '' }}
+        run: uv run --no-sync ctm merge plan/plan.json run dataset $BASE
       - run: uv run --no-sync ctm validate dataset
       - run: uv run --no-sync python scripts/dataset_stats.py dataset | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

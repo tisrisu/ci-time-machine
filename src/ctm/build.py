@@ -12,6 +12,7 @@ import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
+from typing import Any
 
 from ctm.config import RepoConfig
 from ctm.coverage import (
@@ -210,11 +211,12 @@ def build_shards(
 
 
 def check_shard(folder: Path, repo: str, commit: Commit) -> None:
-    """A shard may only hold rows of its own commit. Shards come from jobs that ran old
-    third-party code, so one job must not be able to write another commit's results."""
+    """A shard may only hold rows of its own commit, described as planned. Shards come from
+    jobs that ran old third-party code, so nothing in them is trusted."""
     rows = read(folder, "commits").to_pylist()
-    found = [(r["repo"], r["sha"], r["parent"], r["position"]) for r in rows]
-    ok = found == [(repo, commit.sha, commit.parent, commit.position)]
+    found = [(r["repo"], r["sha"], r["parent"], r["position"], r["committed_at"]) for r in rows]
+    time = commit.time.isoformat()
+    ok = found == [(repo, commit.sha, commit.parent, commit.position, time)]
     for name in ("tests", "mutants", "kills", "coverage"):
         table = read(folder, name)
         ok = ok and set(table["repo"].unique().to_pylist()) <= {repo}
@@ -224,9 +226,14 @@ def check_shard(folder: Path, repo: str, commit: Commit) -> None:
 
 
 def merge_repos(
-    parts: Sequence[tuple[RepoConfig, Sequence[Commit], Sequence[Path]]], out: Path
+    parts: Sequence[tuple[RepoConfig, Sequence[Commit], Sequence[Path]]],
+    out: Path,
+    base: Path | None = None,
 ) -> dict[str, object]:
-    """Merge finished shards into one dataset: per repo its commits and each one's folder."""
+    """Merge finished shards into one dataset: per repo its commits and each one's folder.
+
+    With `base`, an earlier dataset, the result is its rows unchanged plus the new commits.
+    """
     shards = [
         (cfg.name, c, at) for cfg, cs, folders in parts for c, at in zip(cs, folders, strict=True)
     ]
@@ -235,25 +242,35 @@ def merge_repos(
         raise ShardError(f"{len(missing)} commits not built: {', '.join(missing[:5])}")
     for name, c, at in shards:
         check_shard(at, name, c)
-    repos = [
-        {"repo": cfg.name, "url": cfg.url, "branch": cfg.branch, "config_hash": config_hash(cfg)}
-        for cfg, _, _ in parts
-    ]
+    old: dict[str, Any] = {"repos": {}}
+    repo_rows: dict[str, Row] = {}
+    if base is not None:
+        old = json.loads((base / "manifest.json").read_text(encoding="utf-8"))
+        if old["label_version"] != LABEL_VERSION:
+            raise ShardError("the earlier dataset was labelled by another version; rebuild it")
+        repo_rows = {r["repo"]: r for r in read(base, "repos").to_pylist()}
+    ranges: dict[str, Any] = dict(old["repos"])
+    for cfg, commits, _ in parts:
+        repo_rows[cfg.name] = {
+            "repo": cfg.name,
+            "url": cfg.url,
+            "branch": cfg.branch,
+            "config_hash": config_hash(cfg),
+        }
+        before = ranges.get(cfg.name)
+        ranges[cfg.name] = {
+            "commits": len(commits) + (before["commits"] if before else 0),
+            "first_commit": before["first_commit"] if before else commits[0].sha,
+            "last_commit": commits[-1].sha,
+            "mutant_cap": cfg.mutant_cap,
+        }
     extra = {
-        "repos": {
-            cfg.name: {
-                "commits": len(commits),
-                "first_commit": commits[0].sha,
-                "last_commit": commits[-1].sha,
-                "mutant_cap": cfg.mutant_cap,
-            }
-            for cfg, commits, _ in parts
-        },
+        "repos": ranges,
         "label_version": LABEL_VERSION,
         "mutant_sample_seed": "random.Random(commit sha)",
         "mutant_timeout": f"max({TIMEOUT_MIN} s, {TIMEOUT_FACTOR} x baseline wall time)",
     }
-    return merge([at for _, _, at in shards], repos, out, extra)
+    return merge([at for _, _, at in shards], list(repo_rows.values()), out, extra, base)
 
 
 def build(

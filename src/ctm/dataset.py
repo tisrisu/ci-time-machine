@@ -5,8 +5,9 @@ them out: everything else must be identical when a build is repeated.
 """
 
 import hashlib
+import itertools
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -120,11 +121,22 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def _batches(path: Path) -> Iterator[pa.Table]:
+    with pq.ParquetFile(path) as file:
+        for batch in file.iter_batches(ROW_GROUP):  # pyright: ignore[reportUnknownMemberType]
+            yield pa.Table.from_batches([batch])
+
+
 def merge(
-    shards: Sequence[Path], repos: Sequence[Row], out: Path, extra: Mapping[str, object]
+    shards: Sequence[Path],
+    repos: Sequence[Row],
+    out: Path,
+    extra: Mapping[str, object],
+    base: Path | None = None,
 ) -> dict[str, object]:
     """Merge finished shards (by repo, in commit order) into `out/<table>.parquet` plus
-    manifest.json. Written in row groups of about ROW_GROUP rows, so memory stays bounded."""
+    manifest.json, after the rows of an earlier dataset `base` if there is one.
+    Written in row groups of about ROW_GROUP rows, so memory stays bounded."""
     out.mkdir(parents=True, exist_ok=True)
     counts: dict[str, int] = {}
     files: dict[str, str] = {}
@@ -139,9 +151,10 @@ def merge(
         if name == "repos":
             tables = iter([to_table(name, repos)])
         else:
-            tables = (read(s, name) for s in by_commit)
+            old = _batches(base / path.name) if base else iter(())
+            tables = itertools.chain(old, (read(s, name) for s in by_commit))
         counts[name] = 0
-        with pq.ParquetWriter(path, SCHEMAS[name]) as writer:
+        with pq.ParquetWriter(path, SCHEMAS[name], compression="zstd") as writer:
             group: list[pa.Table] = []
             for table in tables:
                 group.append(table)
