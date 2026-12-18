@@ -32,6 +32,8 @@ class RepoConfig:
     deselect: tuple[str, ...] = ()
     env: dict[str, str] = field(default_factory=dict[str, str])
     timeout: int = 600
+    # Long suites: a mutant runs only the test files that cover its line.
+    select_by_coverage: bool = False
 
 
 def _check(key: str, value: object, default: object) -> object:
@@ -47,6 +49,10 @@ def _check(key: str, value: object, default: object) -> object:
         ):
             raise ConfigError(f"{key}: expected a table of strings")
         return dict(table)
+    if isinstance(default, bool):
+        if not isinstance(value, bool):
+            raise ConfigError(f"{key}: expected true or false")
+        return value
     if isinstance(default, int):
         if type(value) is not int or value <= 0:
             raise ConfigError(f"{key}: expected a positive integer")

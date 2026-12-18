@@ -6,6 +6,7 @@ from typing import Annotated
 import typer
 
 from ctm import __version__
+from ctm.build import build as build_dataset
 from ctm.config import load_config
 from ctm.history import ensure_clone, first_parent_commits, sample_evenly
 from ctm.screen import commit_by_sha, read_records, report, run_screen, summarize
@@ -61,3 +62,23 @@ def screen(
 def screen_report(files: list[Path]) -> None:
     """Print a summary table for screening results."""
     typer.echo(report([summarize(read_records(f)) for f in files]))
+
+
+@app.command()
+def build(
+    repo: Annotated[str, typer.Argument(help="Config name in repos/ or a path to a .toml file.")],
+    commits: Annotated[int, typer.Option(min=1, help="The latest N first-parent commits.")] = 50,
+    workers: Annotated[int, typer.Option(min=1)] = 2,
+    out: Annotated[Path | None, typer.Option(help="Dataset folder.")] = None,
+    work: Annotated[Path, typer.Option(help="Clones, work trees, environments, cache.")] = Path(
+        ".work"
+    ),
+) -> None:
+    """Label a repo's recent history with planted bugs and write the dataset."""
+    cfg = load_config(repo)
+    work = work.resolve()
+    clone = ensure_clone(cfg.url, work / "clones" / cfg.name)
+    chosen = first_parent_commits(clone, f"origin/{cfg.branch}")[-commits:]
+    out = (out or Path("data/dataset") / cfg.name).resolve()
+    manifest = build_dataset(clone, cfg, chosen, out, work, workers, typer.echo)
+    typer.echo(f"rows: {manifest['rows']}")

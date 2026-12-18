@@ -2,20 +2,33 @@
 
 import re
 import subprocess
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+_HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
-def parse_diff(diff: str) -> dict[str, set[int]]:
-    """Map each changed .py file to the line numbers it has after the change.
+@dataclass(frozen=True)
+class Hunk:
+    old_start: int
+    old_count: int
+    new_start: int
+    new_count: int
 
-    Expects `git diff -U0` output. Deleted files and pure deletions add no lines.
-    """
-    result: dict[str, set[int]] = {}
+    def kinds(self) -> dict[int, str]:
+        """Added lines: the first `old_count` replace old lines (modified), the rest are new."""
+        return {
+            self.new_start + i: "modified" if i < self.old_count else "new"
+            for i in range(self.new_count)
+        }
+
+
+def parse_hunks(diff: str) -> dict[str, list[Hunk]]:
+    """Hunks of each changed .py file, keyed by its path after the change (`git diff -U0`)."""
+    result: dict[str, list[Hunk]] = {}
     path: str | None = None
     for line in diff.splitlines():
         if line.startswith("+++ "):
@@ -23,16 +36,34 @@ def parse_diff(diff: str) -> dict[str, set[int]]:
             if path is not None and not path.endswith(".py"):
                 path = None
         elif path is not None and (m := _HUNK.match(line)):
-            start, count = int(m.group(1)), int(m.group(2) or 1)
-            result.setdefault(path, set()).update(range(start, start + count))
-    return {p: lines for p, lines in result.items() if lines}
+            old_start, old_count, new_start, new_count = (
+                int(g) if g is not None else 1 for g in m.groups()
+            )
+            hunk = Hunk(old_start, old_count, new_start, new_count)
+            result.setdefault(path, []).append(hunk)
+    return result
 
 
-def changed_lines(
-    repo: Path, commit: str, parent: str, source_dirs: tuple[str, ...] = ("src",)
-) -> dict[str, set[int]]:
-    """Lines of .py files under `source_dirs` that `commit` added or changed since `parent`."""
-    diff = subprocess.run(
+def line_kinds(diff: str) -> dict[str, dict[int, str]]:
+    """Map each changed .py file to {line after the change: "new" or "modified"}."""
+    result: dict[str, dict[int, str]] = {}
+    for path, hunks in parse_hunks(diff).items():
+        kinds = {line: kind for h in hunks for line, kind in h.kinds().items()}
+        if kinds:
+            result[path] = kinds
+    return result
+
+
+def parse_diff(diff: str) -> dict[str, set[int]]:
+    """Map each changed .py file to the line numbers it has after the change.
+
+    Expects `git diff -U0` output. Deleted files and pure deletions add no lines.
+    """
+    return {path: set(kinds) for path, kinds in line_kinds(diff).items()}
+
+
+def diff_text(repo: Path, commit: str, parent: str, source_dirs: tuple[str, ...]) -> str:
+    return subprocess.run(
         ["git", "diff", "-U0", "--no-color", "--no-ext-diff", parent, commit, "--", *source_dirs],
         cwd=repo,
         capture_output=True,
@@ -41,7 +72,14 @@ def changed_lines(
         errors="replace",
         check=True,
     ).stdout
-    return parse_diff(diff)
+
+
+def changed_lines(
+    repo: Path, commit: str, parent: str, source_dirs: tuple[str, ...] = ("src",)
+) -> dict[str, dict[int, str]]:
+    """Lines of .py files under `source_dirs` that `commit` added or changed since `parent`,
+    each tagged "new" or "modified"."""
+    return line_kinds(diff_text(repo, commit, parent, source_dirs))
 
 
 @dataclass(frozen=True)
@@ -51,16 +89,22 @@ class Commit:
     time: datetime  # committer time: when the change landed on the branch
 
 
+class GitError(RuntimeError):
+    pass
+
+
 def git(repo: Path, *args: str) -> str:
-    return subprocess.run(
+    proc = subprocess.run(
         ["git", *args],
         cwd=repo,
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
-        check=True,
-    ).stdout
+    )
+    if proc.returncode:
+        raise GitError(f"git {' '.join(args)} failed ({proc.returncode}): {proc.stderr.strip()}")
+    return proc.stdout
 
 
 def first_parent_commits(repo: Path, ref: str, since: str | None = None) -> list[Commit]:
@@ -100,6 +144,15 @@ def worktree(repo: Path, path: Path, sha: str) -> Path:
     path = path.resolve()  # git resolves relative paths against `repo`, not our cwd
     if not path.exists():
         git(repo, "worktree", "add", "-q", "--detach", str(path), sha)
-    git(path, "checkout", "-q", "--force", "--detach", sha)
+    for attempt in range(5):
+        try:
+            git(path, "checkout", "-q", "--force", "--detach", sha)
+            break
+        except GitError:
+            # shortcut: on Windows a just-killed test run can hold files for a moment,
+            # so checkout fails; retry with a pause. Fix the holder if this ever runs out.
+            if attempt == 4:
+                raise
+            time.sleep(5)
     git(path, "clean", "-q", "-fdx")
     return path

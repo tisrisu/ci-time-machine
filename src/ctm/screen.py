@@ -57,6 +57,7 @@ def screen_commit(clone: Path, cfg: RepoConfig, commit: Commit, slot: Path) -> R
         "overhead_seconds": round(first.overhead_seconds, 2),
         "pass_ratio": round(base.pass_ratio(), 4),
         "flaky": sorted(base.flaky()),
+        "unstable": sorted(base.unstable()),
         "failing": sorted(base.failing()),
     }
     if not base.ok or rec["pass_ratio"] < PASS_RATIO_MIN:

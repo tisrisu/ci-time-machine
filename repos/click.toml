@@ -4,3 +4,6 @@ branch = "main"
 source_dirs = ["src"]
 import_root = "src"
 test_dirs = ["tests"]
+# pytest 9.1 deprecates iterator argvalues in parametrize; with filterwarnings = error that
+# breaks collection from 2026-06 on. click's own uv.lock pins pytest 9.0.2.
+test_deps = ["pytest<9.1"]

@@ -24,13 +24,37 @@ def assert_one_line_edit(original: str, mutant: Mutant) -> None:
 
 def test_probe_selftest_kinds() -> None:
     kinds = sorted(m.operator for m in file_mutants(SRC, {2, 3}))
-    assert kinds == ["binop", "boolop", "compare", "drop-not", "int-const"]
+    assert kinds == ["binop", "boolop", "compare", "drop-not", "int-const", "return-none"]
 
 
 def test_bool_constant() -> None:
     assert file_mutants(SRC, {4}) == [
-        Mutant("bool-const", 4, SRC.replace("return True", "return False"))
+        Mutant("return-none", 4, SRC.replace("return True", "return None")),
+        Mutant("bool-const", 4, SRC.replace("return True", "return False")),
     ]
+
+
+def by_operator(src: str, operator: str) -> list[str]:
+    return [m.source for m in file_mutants(src, {1}) if m.operator == operator]
+
+
+def test_return_none_skips_bare_and_none() -> None:
+    assert by_operator("def f():\n    return\n", "return-none") == []
+    assert file_mutants("def f():\n    return None\n", {2}) == []
+
+
+def test_drop_call_statement() -> None:
+    assert by_operator("log(x, y=1)\n", "drop-call") == ["pass\n"]
+    assert by_operator("x = log(x)\n", "drop-call") == []  # value is used
+
+
+def test_drop_last_positional_argument() -> None:
+    assert by_operator("f(a, b, key=1)\n", "drop-arg") == ["f(a, key=1)\n"]
+    assert by_operator("f(key=1)\n", "drop-arg") == []
+
+
+def test_empty_string_constant() -> None:
+    assert by_operator('sep = ""\n', "str-const") == ["sep = 'x'\n"]
 
 
 def test_docstrings_and_strings_skipped() -> None:

@@ -1,4 +1,6 @@
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -11,6 +13,7 @@ from ctm.runner import (
     parse_junit,
     pytest_command,
     run_suite,
+    run_tree,
     suite_env,
 )
 
@@ -54,7 +57,9 @@ def test_baseline_flaky_and_failing() -> None:
         make_run(a="passed", b="passed", c="failed", e="skipped", f="passed"),
     )
     assert b.ok
-    assert b.flaky() == {"b", "d", "f"}
+    assert b.flaky() == {"b"}
+    assert b.unstable() == {"d", "f"}
+    assert b.catchers() == {"a"}
     assert b.failing() == {"c"}
     assert b.pass_ratio() == pytest.approx(1 / 3)  # a, out of a, b and c
 
@@ -114,3 +119,32 @@ def test_run_suite_no_report(tmp_path: Path) -> None:
     cfg = RepoConfig(name="x", url="u")
     run = run_suite(Path(sys.executable), cfg, tmp_path, tmp_path / "j.xml", extra_args=["--bad"])
     assert run.status == "no-report" and "--bad" in run.output_tail
+
+
+def test_run_tree_kills_grandchildren_on_timeout() -> None:
+    # The child's own child holds the output pipes, as the real interpreter does under
+    # a Windows venv launcher; a plain subprocess.run would wait the full 60 s for it.
+    child = "import time; time.sleep(60)"
+    parent = f"import subprocess, sys; subprocess.run([sys.executable, '-c', {child!r}])"
+    t0 = time.perf_counter()
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_tree([sys.executable, "-c", parent], cwd=Path.cwd(), env=None, timeout=2)
+    assert time.perf_counter() - t0 < 20
+
+
+def test_run_tree_does_not_wait_for_orphans() -> None:
+    # The middle process exits at once, so its child is an orphan that `taskkill /T`
+    # cannot find; it inherits the output handles and lives for 60 s.
+    grand = "import time; time.sleep(60)"
+    mid = f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {grand!r}])"
+    top = "import subprocess, sys, time; "
+    top += f"subprocess.run([sys.executable, '-c', {mid!r}]); time.sleep(60)"
+    t0 = time.perf_counter()
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_tree([sys.executable, "-c", top], cwd=Path.cwd(), env=None, timeout=3)
+    assert time.perf_counter() - t0 < 20
+
+
+def test_run_tree_returns_output() -> None:
+    proc = run_tree([sys.executable, "-c", "print('hi')"], cwd=Path.cwd(), env=None, timeout=30)
+    assert (proc.returncode, proc.stdout.strip()) == (0, "hi")
