@@ -3,6 +3,7 @@
 import os
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
@@ -11,6 +12,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ctm.config import RepoConfig
+
+# Per test process. Three commits at once must fit a 16 GB runner: a mutant that built an
+# endless list used up all memory, and the machine died with the whole shard's work.
+# It limits data, not address space: networkx's threads reserve over 4 GB and use 0.5.
+MEMORY_LIMIT = 4 * 1024**3
 
 # Worst outcome wins when one test id appears more than once (e.g. a teardown error).
 _RANK = {"passed": 0, "skipped": 1, "failed": 2, "error": 3}
@@ -72,7 +78,9 @@ def parse_junit(path: Path) -> dict[str, TestResult]:
 
 
 def pytest_command(python: Path, cfg: RepoConfig, workdir: Path, junit: Path) -> list[str]:
-    cmd = [str(python), "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly"]
+    # shortcut: no limit outside Linux, add one if big builds ever run elsewhere
+    cmd: list[str] = ["prlimit", f"--data={MEMORY_LIMIT}"] if sys.platform == "linux" else []
+    cmd += [str(python), "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly"]
     # Formatting thousands of tracebacks made mutants that break everything time out.
     cmd += ["--tb=no", f"--junitxml={junit}", *cfg.pytest_args]
     for test in cfg.deselect:

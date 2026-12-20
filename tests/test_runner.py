@@ -75,7 +75,8 @@ def test_pytest_command(tmp_path: Path) -> None:
         name="x", url="u", test_dirs=("tests", "missing"), pytest_args=("-x",), deselect=("t::a",)
     )
     cmd = pytest_command(Path("py"), cfg, tmp_path, tmp_path / "j.xml")
-    assert cmd[:3] == ["py", "-m", "pytest"]
+    i = cmd.index("py")
+    assert cmd[i : i + 3] == ["py", "-m", "pytest"]
     assert "no:randomly" in cmd and "no:cacheprovider" in cmd
     assert cmd[-4:] == ["-x", "--deselect", "t::a", "tests"]
 
@@ -119,6 +120,21 @@ def test_run_suite_no_report(tmp_path: Path) -> None:
     cfg = RepoConfig(name="x", url="u")
     run = run_suite(Path(sys.executable), cfg, tmp_path, tmp_path / "j.xml", extra_args=["--bad"])
     assert run.status == "no-report" and "--bad" in run.output_tail
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the memory limit is Linux only")
+def test_endless_list_fails_its_test_only(tmp_path: Path) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_m.py").write_text(
+        "from itertools import repeat\n"
+        "def test_endless():\n    list(repeat(None))\n"
+        "def test_after():\n    pass\n"
+    )
+    run = run_suite(
+        Path(sys.executable), RepoConfig(name="x", url="u"), tmp_path, tmp_path / "j.xml"
+    )
+    assert run.status == "ok"
+    assert (run.count("failed"), run.count("passed")) == (1, 1)
 
 
 def test_run_tree_kills_grandchildren_on_timeout() -> None:
