@@ -60,7 +60,7 @@ Tasks 6, 7, 8, 10 and 11 run on GitHub and start only when the owner says so. Th
 
 ## Record of checks
 
-Filled in when the phase is checked. So far (2026-12-18, laptop):
+Filled in as each check is done. Last updated 2026-12-21.
 
 | Check | Result |
 |---|---|
@@ -71,3 +71,9 @@ Filled in when the phase is checked. So far (2026-12-18, laptop):
 | Coverage size | 48.4 MB per 100 commits in the pilot, 14.8 after zstd. One file for all repos is enough |
 | Repeat check: 50 click commits built twice ([a](https://github.com/tisrisu/ci-time-machine/actions/runs/50378490845), [b](https://github.com/tisrisu/ci-time-machine/actions/runs/50378476963)) | Done: all five tables identical, 0 of 814 mutants flipped between timeout and a result |
 | First full build ([run](https://github.com/tisrisu/ci-time-machine/actions/runs/50450454313)): 1,200 commits, 7,499 mutants | Failed after 2 hours: 56 of 60 jobs passed, 4 machines were lost |
+| Second full build ([run](https://github.com/tisrisu/ci-time-machine/actions/runs/50582931946)), with the memory limit | Done in 1 hour 30 minutes: all 60 jobs and the merge passed on the first attempt, no machine lost. 1,200 of 1,200 commits healthy, 7,499 mutants, 7,310 labelled, 81 timeouts (1.1%). `ctm validate` passes on the runner and after download. 1,991 runner minutes, 1,591 of them networkx |
+| Coverage size, full build | 150 MB for 1,200 commits, 12.5 MB per 100 commits. One file is still enough |
+| Release v1.0 ([run](https://github.com/tisrisu/ci-time-machine/actions/runs/50598276561)) | Done in 46 seconds: published to GitHub and Hugging Face, both copies downloaded and validated by the workflow. Downloaded again without logging in: all seven files byte-identical to the build |
+| CORS on our own files | Hugging Face answers a range request with `206` and `access-control-allow-origin: *`; GitHub release downloads send no such header. The dashboard reads from Hugging Face |
+| Statistics and build cost | In [dataset.md](../dataset.md) |
+| Weekly growth by hand ([run](https://github.com/tisrisu/ci-time-machine/actions/runs/50681934139), 2026-12-20) | No new commits: all four branches were still at v1.0's last commit, so the plan was empty and nothing was published, as designed. The v1.1 check waits until a source project has new commits |
