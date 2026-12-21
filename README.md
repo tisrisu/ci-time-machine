@@ -4,6 +4,10 @@ Replays a Python project's real history to measure test-selection strategies. It
 
 Work in progress. The plan is in [docs/plan](docs/plan/summary.md).
 
+## Dataset
+
+1,200 commits of four Python projects, 7,499 planted bugs and which tests caught each one. Free to download from [Hugging Face](https://huggingface.co/datasets/tisrisu/ci-time-machine) or the [GitHub releases](https://github.com/tisrisu/ci-time-machine/releases/tag/dataset-v1.0). How to load it, the numbers and how it was built: [docs/dataset.md](docs/dataset.md).
+
 ## First result
 
 ![Planted bugs caught against time spent, for three test orderings, on 300 click commits](docs/img/first-result.svg)
