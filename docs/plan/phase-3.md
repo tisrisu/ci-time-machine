@@ -60,7 +60,7 @@ Tasks 6, 7, 8, 10 and 11 run on GitHub and start only when the owner says so. Th
 
 ## Record of checks
 
-Filled in as each check is done. Last updated 2026-12-21.
+Filled in as each check is done. Last updated 2026-12-22.
 
 | Check | Result |
 |---|---|
@@ -77,3 +77,4 @@ Filled in as each check is done. Last updated 2026-12-21.
 | CORS on our own files | Hugging Face answers a range request with `206` and `access-control-allow-origin: *`; GitHub release downloads send no such header. The dashboard reads from Hugging Face |
 | Statistics and build cost | In [dataset.md](../dataset.md) |
 | Weekly growth by hand ([run](https://github.com/tisrisu/ci-time-machine/actions/runs/50681934139), 2026-12-20) | No new commits: all four branches were still at v1.0's last commit, so the plan was empty and nothing was published, as designed. The v1.1 check waits until a source project has new commits |
+| Weekly growth by hand, second try ([run](https://github.com/tisrisu/ci-time-machine/actions/runs/51036615240), 2026-12-22) | Failed in the merge, nothing published: 4 new networkx commits fit in one shard, and `download-artifact` leaves out the shard's folder when only one artifact matches, so the merge did not find them. Fixed in the workflow. The same shard merged on the laptop: all v1.0 rows unchanged, 4 commits and 45 mutants added, `ctm validate` passes |
