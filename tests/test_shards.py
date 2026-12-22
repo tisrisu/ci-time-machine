@@ -231,6 +231,12 @@ BROKEN: list[tuple[str, Callable[[list[Row]], object], str]] = [
     ("kills", update(mutant_id="gone"), "kill of an unknown mutant: 1"),
     ("kills", update(test_id="t::b"), "kill by a test that did not pass both clean runs: 1"),
     ("coverage", update(sha="gone"), "coverage of an unknown commit: 1"),
+    ("tests", update(test_id=".work.r.b0.tree.t::x"), "test id with a build folder in it: 1"),
+    (
+        "mutants",
+        lambda rows: next(r for r in rows if r["status"] == "survived").update(tests_run=0),
+        "survived without a run, but a test covers the line: 1",
+    ),
     ("coverage", lambda rows: rows.append(rows[0]), "repeated coverage row: 1"),
 ]
 
@@ -337,6 +343,6 @@ def test_growth_keeps_old_rows_and_adds_new_commits(tmp_path: Path) -> None:
     }  # fmt: skip
 
     path = v1 / "manifest.json"
-    path.write_text(path.read_text().replace('"label_version": 2', '"label_version": 1'))
+    path.write_text(path.read_text().replace('"label_version": 3', '"label_version": 2'))
     with pytest.raises(ShardError, match="another version"):
         merge_repos([part(configs[0], commits[3:])], v2, v1)

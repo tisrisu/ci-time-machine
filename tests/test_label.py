@@ -134,6 +134,13 @@ def test_selection(tmp_path: Path) -> None:
     assert calls == [["tests/test_m.py"]]
 
 
+def test_a_run_without_tests_is_not_a_label(tmp_path: Path) -> None:
+    tree = make_tree(tmp_path)
+    # pytest writes an empty report when it is given a test file that does not exist.
+    result = run_mutant(tree, CFG, planned(tree), {"a"}, lambda c, s: suite(), 1.0, ["gone.py"])
+    assert result.status == "no-report"
+
+
 def test_covering_test_files() -> None:
     cov = {
         IMPORT: {"src/m.py": {1}},

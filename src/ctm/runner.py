@@ -82,7 +82,8 @@ def pytest_command(python: Path, cfg: RepoConfig, workdir: Path, junit: Path) ->
     cmd: list[str] = ["prlimit", f"--data={MEMORY_LIMIT}"] if sys.platform == "linux" else []
     cmd += [str(python), "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly"]
     # Formatting thousands of tracebacks made mutants that break everything time out.
-    cmd += ["--tb=no", f"--junitxml={junit}", *cfg.pytest_args]
+    # Test ids are relative to the root: the project, wherever its work tree lies.
+    cmd += ["--tb=no", f"--rootdir={workdir}", f"--junitxml={junit}", *cfg.pytest_args]
     for test in cfg.deselect:
         cmd += ["--deselect", test]
     cmd += [d for d in cfg.test_dirs if (workdir / d).exists()]

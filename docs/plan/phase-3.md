@@ -58,6 +58,17 @@ Tasks 6, 7, 8, 10 and 11 run on GitHub and start only when the owner says so. Th
 - **networkx coverage size.** It has about five times click's tests. If it passes 50 MB per 100 commits, or the merge passes the runner's 16 GB, coverage is published as one file per repo.
 - **Timeouts.** Parallel workers slow each other down, which caused the flips in Phase 2. If the rate stays above 2%, jobs use fewer workers.
 
+## Wrong labels in 1.0 and 1.1
+
+Found on 2026-12-22, while preparing Phase 4.
+
+- **What was wrong.** In the 211 networkx commits before position 5914, 1,899 of 1,980 mutants were marked `survived` with no test run. For 1,789 of them the coverage table shows a test that runs the line. In those commits and in all of more-itertools, test ids start with the build folder, such as `.work.networkx.b1.tree.`, and that folder changes from commit to commit.
+- **Why.** pytest looks for its settings in the folders above a project that has none. The work trees lie inside this repository, so it found our `pyproject.toml` and took this repository as the root. networkx got its own settings at position 5914, and from there on everything is right. networkx is also the only repo that picks test files from coverage, and the picked paths did not exist. pytest then writes an empty report, which was read as "no test failed".
+- **Why nobody noticed.** `ctm validate` checked that the tables agree with each other, and they did. The pilot's and the full build's 24% catch rate on networkx, against 69 to 82% elsewhere, was a sign that was not followed up. The repeat check used click only.
+- **Not affected.** click and marshmallow have settings of their own. more-itertools runs its whole suite for every mutant, so its labels are right; only its ids are wrong. The chart in the README uses click only.
+- **Fix.** Work trees get an empty `pytest.ini` in the folder above them, and pytest gets the project as `--rootdir`. A run without any test is now `no-report`, never `survived`. `ctm validate` has two new rules, for build folders in test ids and for untested mutants on covered lines; it rejects 1.0 and 1.1. The label version is now 3, so the weekly job refuses to add to the old releases.
+- **Checked.** One affected commit of each repo was built again on the laptop. networkx `68206456b`: 6 of 6 mutants went from `survived` with no test run to `caught`. more-itertools `73b4b905e`: clean ids, all 3 labels as before.
+
 ## Record of checks
 
 Filled in as each check is done. Last updated 2026-12-22.
