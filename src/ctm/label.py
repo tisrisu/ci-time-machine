@@ -18,7 +18,7 @@ from ctm.coverage import IMPORT, Coverage
 from ctm.mutate import file_mutants
 from ctm.runner import SuiteRun
 
-LABEL_VERSION = 2  # bump when labelling changes meaning; old cache entries are then ignored
+LABEL_VERSION = 3  # bump when labelling changes meaning; old cache entries are then ignored
 TIMEOUT_FACTOR = 3
 TIMEOUT_MIN = 60
 
@@ -142,6 +142,8 @@ def run_mutant(
         if _sha256(path.read_bytes()) != digest:
             raise RestoreError(f"{mutant.file} not restored after mutant {mutant.mutant_id}")
     seconds = round(time.perf_counter() - t0, 2)
+    if result.status == "ok" and not result.results:
+        return _result(mutant, "no-report", seconds, 0, [])  # nothing ran, so nothing survived
     if result.status != "ok":
         return _result(mutant, result.status, seconds, len(result.results), [])
     caught = sorted(result.failing() & catchers)

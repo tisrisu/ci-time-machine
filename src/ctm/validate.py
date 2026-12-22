@@ -47,6 +47,16 @@ RULES = {
         SELECT count(*) FROM mutants
         WHERE status NOT IN ('caught', 'survived', 'timeout', 'no-report')
         OR kind NOT IN ('new', 'modified')""",
+    "test id with a build folder in it": """
+        SELECT count(*) FROM tests WHERE test_id LIKE '.%' OR test_id LIKE '::.%'""",
+    "survived without a run, but a test covers the line": """
+        WITH unrun AS (SELECT * FROM mutants WHERE status = 'survived' AND tests_run = 0),
+        covered AS (SELECT DISTINCT repo, sha, file, lines FROM coverage
+        SEMI JOIN unrun USING (repo, sha, file) WHERE test_id <> ''),
+        ranges AS (SELECT DISTINCT repo, sha, file,
+        string_split(unnest(string_split(lines, ',')), '-') AS ends FROM covered)
+        SELECT count(DISTINCT mutant_id) FROM unrun JOIN ranges USING (repo, sha, file)
+        WHERE line BETWEEN ends[1]::BIGINT AND ends[-1]::BIGINT""",
     "commit's mutant count is wrong": """
         SELECT count(*) FROM commits c WHERE c.mutants <>
         (SELECT count(*) FROM mutants m WHERE m.repo = c.repo AND m.sha = c.sha)""",

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from ctm.config import RepoConfig
+from ctm.history import worktree
 from ctm.runner import (
     Baseline,
     SuiteRun,
@@ -107,6 +108,23 @@ def test_run_suite_real(tmp_path: Path) -> None:
         "test_bad": "failed",
     }
     assert not (tmp_path / ".pytest_cache").exists()
+
+
+def test_pytest_settings_above_the_work_tree_are_ignored(tmp_path: Path) -> None:
+    """A project without pytest settings once took this repo's, and its ids and paths with it."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    write_suite(repo, "def test_ok():\n    pass\n")
+    who = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+    for args in (["init", "-q"], ["add", "."], [*who, "commit", "-qm", "one"]):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.pytest.ini_options]\naddopts = "--not-an-option"\n'
+    )
+    tree = worktree(repo, tmp_path / "work" / "b0" / "tree", "HEAD")
+    run = run_suite(Path(sys.executable), RepoConfig(name="x", url="u"), tree, tmp_path / "j.xml")
+    assert run.status == "ok"
+    assert list(run.results) == ["tests.test_s::test_ok"]
 
 
 def test_run_suite_timeout(tmp_path: Path) -> None:

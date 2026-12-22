@@ -143,6 +143,10 @@ def ensure_clone(url: str, dest: Path) -> Path:
 def worktree(repo: Path, path: Path, sha: str) -> Path:
     """A detached, clean work tree of `repo` at `sha`."""
     path = path.resolve()  # git resolves relative paths against `repo`, not our cwd
+    # pytest looks for settings in the folders above a project that has none. Stop it here:
+    # it used to find this repo's own pyproject.toml.
+    path.parent.mkdir(parents=True, exist_ok=True)
+    (path.parent / "pytest.ini").touch()
     if not path.exists():
         git(repo, "worktree", "add", "-q", "--detach", str(path), sha)
     for attempt in range(5):

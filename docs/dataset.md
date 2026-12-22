@@ -7,6 +7,8 @@ The dataset records which tests catch which planted bugs, commit by commit, on f
 
 The tables and their columns are described in the [dataset card](dataset-card.md), which is also the README on Hugging Face.
 
+> **Do not use versions 1.0 and 1.1 for networkx.** Most of its bugs are marked `survived` although no test was run on them, and test ids of networkx and more-itertools contain a build folder. click and marshmallow are not affected. The cause is fixed; a rebuilt version will replace them. Details: [phase-3.md](plan/phase-3.md#wrong-labels-in-10-and-11).
+
 ## Get it
 
 Download a version and check it:

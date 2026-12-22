@@ -42,6 +42,10 @@ Built by [tisrisu/ci-time-machine](https://github.com/tisrisu/ci-time-machine).
 
 `repo` and `sha` join all tables; `mutant_id` joins `mutants` and `kills`. `manifest.json` holds row counts, commit ranges and the SHA-256 of every file.
 
+## Versions
+
+Do not use 1.0 and 1.1 for networkx: 1,789 of its bugs are marked `survived` although tests cover their line and none was run. Test ids of networkx and more-itertools in those versions contain a build folder. Later versions are rebuilt from scratch.
+
 ## How to read it
 
 - A test *catches* a bug if it failed with the bug in place and passed in both clean runs.
