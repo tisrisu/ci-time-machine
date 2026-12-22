@@ -58,7 +58,7 @@ Each phase is built, checked, tested against its own list, then committed. The n
 | 0 | Setup | Repo, tooling, CI, probe code under tests | done |
 | 1 | Environment time travel | Old commits install; repos chosen by numbers, incl. one long suite | done |
 | 2 | Labelling engine and first result | Reproducible dataset for one repo, first chart in README | done |
-| 3 | Dataset at scale | Dataset v1 published, growth job proven | in progress |
+| 3 | Dataset at scale | Dataset v1 published, growth job proven | in progress: v1.0 published, growth check waits for new commits |
 | 4 | Policies and backtest | All strategies vs a ceiling, splits, leak guards, first eval | not started |
 | 5 | Learned ranker | Deployable ML ranker compared honestly with ablations | not started |
 | 6 | LLM layer | CI-log triage and grounded explanations, measured | not started |

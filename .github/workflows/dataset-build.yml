@@ -173,7 +173,12 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: shard-*
-          path: run # one folder per shard; merge takes each commit from its planned shard
+          # One folder per shard; merge takes each commit from its planned shard.
+          # The action drops the folder when only one artifact matches, so name it then.
+          path: >-
+            ${{ fromJson(needs.plan.outputs.matrix).include[1] && 'run'
+            || format('run/shard-{0}-{1}', fromJson(needs.plan.outputs.matrix).include[0].repo,
+            fromJson(needs.plan.outputs.matrix).include[0].shard) }}
       - name: Fetch the release this build adds to
         if: inputs.grow
         env:
