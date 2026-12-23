@@ -6,9 +6,7 @@ Work in progress. The plan is in [docs/plan](docs/plan/summary.md).
 
 ## Dataset
 
-> **Do not use versions 1.0 and 1.1 for networkx.** Most of its bugs are marked `survived` although no test was run on them, and test ids of networkx and more-itertools contain a build folder. click and marshmallow are not affected. The cause is fixed; a rebuilt version will replace them. Details: [phase-3.md](docs/plan/phase-3.md#wrong-labels-in-10-and-11).
-
-1,200 commits of four Python projects, 7,499 planted bugs and which tests caught each one. Free to download from [Hugging Face](https://huggingface.co/datasets/tisrisu/ci-time-machine) or the [GitHub releases](https://github.com/tisrisu/ci-time-machine/releases/tag/dataset-v1.0). How to load it, the numbers and how it was built: [docs/dataset.md](docs/dataset.md).
+1,200 commits of four Python projects, 7,480 planted bugs and which tests caught each one. Free to download from [Hugging Face](https://huggingface.co/datasets/tisrisu/ci-time-machine) or the [GitHub releases](https://github.com/tisrisu/ci-time-machine/releases/tag/dataset-v2.0). How to load it, the numbers and how it was built: [docs/dataset.md](docs/dataset.md). Do not use the older versions 1.0 and 1.1: most of their networkx results are [wrong](docs/plan/phase-3.md#wrong-labels-in-10-and-11).
 
 ## First result
 

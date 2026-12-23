@@ -73,13 +73,14 @@ Found on 2026-12-22, while preparing Phase 4.
 
 The first full build with the fix, run `51141028561` on 2026-12-22, finished 59 of 60 shard jobs.
 
-- **The lost job.** In networkx commit `33d7236db9`, pytest died while it wrote its report and left only the XML header. Our code could not read it, and the error stopped the job. The mutant is most likely `if w in lowlink`, which would add to a list without end until the memory limit is reached; it was not run again to confirm this. A report that is cut off now counts as `no-report` for that one mutant.
+- **The lost job.** In networkx commit `33d7236db9`, pytest died while it wrote its report and left only the XML header. Our code could not read it, and the error stopped the job. The mutant is `if w in lowlink`: running the job again stopped at the same place. It most likely repeats a loop without end until the memory limit is reached. A report that is cut off now counts as `no-report` for that one mutant.
 - **The 59 finished jobs.** The validator's rules hold on them, apart from the four commits the lost job left out. networkx catches 79.5% of its labelled mutants, against 25% in 1.1, and commits before and after position 5914 now agree (79.6% and 79.2%).
 - **An unreliable click test.** 23 of click's 2,126 mutants changed between `caught` and `survived` since 1.1. All 23 come from `test_echo_via_pager`, which also accounts for every flaky row in click's clean runs. 54 click mutants are caught by this test alone, most of them in the pager code it tests. Older releases have the same noise.
+- **The second build.** Run `51239295791` has the fix for cut-off reports. All 60 jobs passed, and `if w in lowlink` is recorded as `no-report`.
 
 ## Record of checks
 
-Filled in as each check is done. Last updated 2026-12-22.
+Filled in as each check is done. Last updated 2026-12-23.
 
 | Check | Result |
 |---|---|
@@ -98,3 +99,5 @@ Filled in as each check is done. Last updated 2026-12-22.
 | Weekly growth by hand ([run](https://github.com/tisrisu/ci-time-machine/actions/runs/50681934139), 2026-12-20) | No new commits: all four branches were still at v1.0's last commit, so the plan was empty and nothing was published, as designed. The v1.1 check waits until a source project has new commits |
 | Weekly growth by hand, second try ([run](https://github.com/tisrisu/ci-time-machine/actions/runs/51036615240), 2026-12-22) | Failed in the merge, nothing published: 4 new networkx commits fit in one shard, and `download-artifact` leaves out the shard's folder when only one artifact matches, so the merge did not find them. Fixed in the workflow. The same shard merged on the laptop: all v1.0 rows unchanged, 4 commits and 45 mutants added, `ctm validate` passes |
 | Weekly growth by hand, third try ([run](https://github.com/tisrisu/ci-time-machine/actions/runs/51055143027), 2026-12-22) | Done in 38 minutes: [v1.1](https://github.com/tisrisu/ci-time-machine/releases/tag/dataset-v1.1) published. All v1.0 rows unchanged in every table; only the 4 new networkx commits added, with 45 mutants. The GitHub and Hugging Face copies are byte-identical and `ctm validate` passes |
+| Rebuild with correct networkx labels ([run](https://github.com/tisrisu/ci-time-machine/actions/runs/51239295791), 2026-12-23) | Done in 1 hour 58 minutes: all 60 jobs and the merge passed. 1,200 of 1,200 commits healthy, 7,480 mutants, 7,270 labelled, 101 timeouts (1.4%). `ctm validate` passes with the two new rules. networkx catches 79.9%; 1,497 of its mutants went from `survived` to `caught`. Apart from the unreliable click test and timeouts, the labels of the other three repos are the same as in 1.1 |
+| Release v2.0 ([run](https://github.com/tisrisu/ci-time-machine/actions/runs/51288537137), 2026-12-23) | Done in 89 seconds. Both copies downloaded again without logging in: all seven files byte-identical to the validated build |

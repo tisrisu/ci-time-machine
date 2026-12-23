@@ -2,21 +2,21 @@
 
 Goal and "done when" list are in [phases.md](phases.md#phase-4-policies-and-backtest). This file is the task list and the record of checks.
 
-## Measured before planning (2026-12-22, dataset v1.1)
+## Measured before building (2026-12-23, dataset v2.0)
 
 | Repo | Commits with a caught bug | Caught bugs | In the 10 largest commits | Tests s | Start-up s | Start-up share of a run |
 |---|---|---|---|---|---|---|
-| click | 120 | 1,470 | 43% | 1.0 | 2.0 | 73% |
-| marshmallow | 49 | 353 | 65% | 0.3 | 2.3 | 88% |
-| more-itertools | 158 | 1,645 | 29% | 7.0 | 1.2 | 15% |
-| networkx | 56 | 727 | 71% | 121 | 18.8 | 14% |
+| click | 120 | 1,468 | 43% | 0.8 | 1.8 | 74% |
+| marshmallow | 49 | 353 | 65% | 0.3 | 2.3 | 90% |
+| more-itertools | 158 | 1,643 | 29% | 8.6 | 1.5 | 15% |
+| networkx | 122 | 2,223 | 44% | 126 | 19.5 | 13% |
 
-Seconds and shares are medians per commit. The networkx counts are too low, because most of its labels in v1.1 are wrong; they and the numbers built on them are measured again on v2.0 before any policy is written.
+Seconds and shares are medians per commit. The plan was first written with v1.1; the decisions below did not change with the new networkx numbers.
 
 - **The planned main metric does not work on two repos.** The design counts pytest's start-up in the time budget and names "catch rate at 20% of time" as the main budget. On click and marshmallow, start-up alone uses more than 20%, so every policy would score zero.
-- **A few commits hold most bugs.** Pooling all bugs would let ten networkx commits decide its result.
+- **A few commits hold most bugs.** Pooling all bugs would let ten marshmallow commits decide its result.
 - **No gaps.** Every commit follows the previous one directly and has a clean baseline, so "the previous commit" is always in the dataset, apart from each repo's first.
-- **History is thin on networkx.** Only 318 of its 727 caught bugs are in a file where an earlier commit had a caught bug. On the other three it is 89% or more, so `history` should do worst on networkx.
+- **History is thin on networkx.** Only 1,009 of its 2,223 caught bugs (45%) are in a file where an earlier commit had a caught bug. On the other three it is 89% or more, so `history` should do worst on networkx.
 - **testmon fits.** Version 2.4.2 needs Python 3.11 and pytest below 10; every commit uses Python 3.11 to 3.14.
 
 ## Decisions
@@ -51,7 +51,7 @@ Tasks 1 to 7 are the first pull request, 8 to 10 the second. `scripts/first_resu
 
 ## Risks
 
-- **Wide intervals.** marshmallow has 49 commits with a caught bug and networkx 54. Some differences will stay unclear, and `eval.md` will say so rather than pick a winner. Blocks of 10 and 40 are run as well, to show that the choice of 20 does not decide a result.
+- **Wide intervals.** marshmallow has only 49 commits with a caught bug. Some differences there will stay unclear, and `eval.md` will say so rather than pick a winner. Blocks of 10 and 40 are run as well, to show that the choice of 20 does not decide a result.
 - **networkx runs only covering test files for each bug.** Catches outside those files are not recorded, so on networkx policies based on coverage may look slightly better than they are. This goes into the threats to validity.
 - **Coverage wins partly by construction.** Bugs are planted in changed lines, and the policy looks for tests that ran those lines. The write-up leads with the gap to the oracle and with new lines.
 - **testmon on networkx is slow.** Each commit needs a full recorded run of about 2.5 minutes or more. If 15 commits take over two hours, networkx gets 5, and the report says so.

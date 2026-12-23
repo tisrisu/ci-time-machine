@@ -44,17 +44,18 @@ Built by [tisrisu/ci-time-machine](https://github.com/tisrisu/ci-time-machine).
 
 ## Versions
 
-Do not use 1.0 and 1.1 for networkx: 1,789 of its bugs are marked `survived` although tests cover their line and none was run. Test ids of networkx and more-itertools in those versions contain a build folder. Later versions are rebuilt from scratch.
+Do not use 1.0 and 1.1 for networkx: 1,789 of its bugs are marked `survived` although tests cover their line and none was run. Test ids of networkx and more-itertools in those versions contain a build folder. Version 2.0 is rebuilt from scratch, and later versions add to it.
 
 ## How to read it
 
 - A test *catches* a bug if it failed with the bug in place and passed in both clean runs.
-- `survived` means no test caught the bug. `timeout` and `no-report` mean the run did not finish, so there is no label; leave those rows out.
+- `survived` means no test caught the bug. `timeout` and `no-report` mean there is no complete test result, so there is no label; leave those rows out.
 - Commits that changed no source line have no mutants.
 - At most `mutant_cap` bugs are planted per commit (see the manifest). Above that, a sample seeded with the commit's hash is used.
 
 ## Limits
 
+- One click test, `test_echo_via_pager`, fails at random. It changed about 1% of click's labels between two builds.
 - Planted bugs are small, single-line changes. Real bugs are often larger.
 - On projects with long suites, a bug is run only against the test files that cover its line.
 - Seconds come from shared cloud machines that run several suites at once. Compare them within a commit, not across projects.
