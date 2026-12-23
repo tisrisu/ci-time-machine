@@ -1,183 +1,143 @@
-import subprocess
+import json
 from pathlib import Path
 
+import pyarrow.parquet as pq
 import pytest
+from sample_history import CORE, Sample, add_bug, add_test
+from typer.testing import CliRunner
 
-from ctm.backtest import (
-    CommitData,
-    catch_curve,
-    coverage_order,
-    git_hunks,
-    load,
-    policy_random,
-    remap_lines,
-    run_backtest,
-)
-from ctm.coverage import IMPORT
-from ctm.dataset import Row, merge, write_shard
-from ctm.history import Hunk
+from ctm.backtest import Row, backtest, score_repo, summarize
+from ctm.cli import app
+from ctm.policies import ORACLE, POLICIES
 
 
-def test_remap_insertion_shifts_later_lines() -> None:
-    # Two lines inserted after old line 3: line 3 also covers them, later lines move down.
-    assert remap_lines({1, 3, 4, 9}, [Hunk(3, 0, 4, 2)]) == {1, 3, 4, 5, 6, 11}
-    assert remap_lines({1, 4}, [Hunk(3, 0, 4, 2)]) == {1, 6}
+def score(sample: Sample) -> list[Row]:
+    return score_repo(sample.write(), sample.cfg, sample.clone)
 
 
-def test_remap_rewrite_maps_onto_new_lines() -> None:
-    # Old lines 5-6 rewritten as one line: either maps onto new line 5, line 7 moves up.
-    assert remap_lines({4, 6, 7}, [Hunk(5, 2, 5, 1)]) == {4, 5, 6}
-    assert remap_lines({4, 7}, [Hunk(5, 2, 5, 1)]) == {4, 6}
+def pick(rows: list[Row], **want: object) -> list[Row]:
+    return [r for r in rows if all(r[k] == v for k, v in want.items())]
 
 
-def test_remap_deletion_and_several_hunks() -> None:
-    hunks = [Hunk(2, 1, 1, 0), Hunk(10, 0, 10, 3)]  # delete line 2, add 3 after old 10
-    assert remap_lines({1, 2, 3, 10, 11}, hunks) == {1, 2, 9, 10, 11, 12, 13}
-    assert remap_lines({7}, []) == {7}
+def test_a_commit_scored_by_hand(sample: Sample) -> None:
+    # Third commit: SUB (2 s of 4 s) catches the only caught bug, and ran its line before.
+    rows = pick(score(sample), sha=sample.shas[2], split="all")
+    [test_time] = pick(rows, policy="coverage", clock="test")
+    assert (test_time["bugs"], test_time["first"]) == (1, 0.5)
+    assert (test_time["catch_30"], test_time["catch_50"]) == (0, 1)
+    assert test_time["apfdc"] == pytest.approx((4 - 2 + 1) / 4)
+    # With 2 s of start-up the run takes 6 s, and SUB ends at 4 s.
+    [full_time] = pick(rows, policy="coverage", clock="full")
+    assert full_time["first"] == pytest.approx(4 / 6)
+    assert full_time["catch_50"] == 0
+    # Suite order: test_add 1 s, test_sub 2 s, ...
+    assert pick(rows, policy="all", clock="test")[0]["first"] == 0.75
 
 
-def commit(
-    sha: str = "c",
-    tests: dict[str, float] | None = None,
-    killers: dict[str, set[str]] | None = None,
-    kinds: dict[str, str] | None = None,
-    changed: dict[str, set[int]] | None = None,
-    coverage: dict[str, dict[str, set[int]]] | None = None,
-    overhead: float = 0.0,
-) -> CommitData:
-    return CommitData(
-        sha,
-        0,
-        overhead,
-        tests if tests is not None else {"t1": 1.0, "t2": 1.0, "t3": 2.0},
-        kinds if kinds is not None else {"m1": "new", "m2": "modified"},
-        killers if killers is not None else {"m1": {"t3"}, "m2": {"t1", "t3"}},
-        changed or {},
-        coverage or {},
-    )
+def test_every_policy_and_clock_is_scored_on_the_same_commits(sample: Sample) -> None:
+    rows = pick(score(sample), split="all")
+    commits = {
+        (p, c): [r["sha"] for r in pick(rows, policy=p, clock=c)]
+        for p in [*POLICIES, ORACLE]
+        for c in ("test", "full")
+    }
+    assert all(shas == sample.shas[1:] for shas in commits.values())
+    assert len(rows) == 8 * 2 * 4
 
 
-def test_catch_curve_counts_time_and_overhead() -> None:
-    c = commit(overhead=4.0)  # total 8 s: 4 overhead + 1 + 1 + 2
-    curve = catch_curve(c, ["t1", "t2", "t3"], budgets=[0, 50, 60, 75, 100])
-    assert curve[0] == {"new": 0, "modified": 0}
-    assert curve[50] == {"new": 0, "modified": 0}  # overhead alone uses half
-    assert curve[75] == {"new": 0, "modified": 1}  # t1 done at 5 s, 6 s budget
-    assert curve[100] == {"new": 1, "modified": 1}
+def test_splits_by_line_kind_and_difficulty(sample: Sample) -> None:
+    last = pick(score(sample), sha=sample.shas[4], policy="coverage", clock="test")
+    assert {r["split"]: r["bugs"] for r in last} == {
+        "all": 2, "new": 1, "modified": 1, "1-5 tests": 2,
+    }  # fmt: skip
 
 
-def test_uncaught_mutants_are_not_counted() -> None:
-    c = commit(kinds={"m1": "new"})  # m2 not in the labelled set
-    assert catch_curve(c, ["t1", "t3"], budgets=[100])[100] == {"new": 1, "modified": 0}
+def test_difficulty_bands(sample: Sample) -> None:
+    names = [f"tests.test_many::t{i}" for i in range(21)]
+    for name in names:
+        add_test(sample.rows[4], name, 0.1)
+    add_bug(sample.rows[4], "m7", CORE, 7, "new", names[:6])
+    add_bug(sample.rows[4], "m8", CORE, 7, "new", names)
+    last = pick(score(sample), sha=sample.shas[4], policy="all", clock="test")
+    bands = {r["split"]: r["bugs"] for r in last if r["split"].endswith("tests")}
+    assert bands == {"1-5 tests": 2, "6-20 tests": 1, "21-100 tests": 1}
 
 
-def test_coverage_order_uses_remapped_previous_coverage() -> None:
-    prev = commit(
-        "p",
-        coverage={
-            IMPORT: {"m.py": {1}},
-            "t1": {"m.py": {2}},
-            "t3": {"m.py": {5, 6}},
-            "gone": {"m.py": {5}},
-        },
-    )
-    c = commit("c", changed={"m.py": {6, 7}})
-    # One line inserted at the top: old 5, 6 become 6, 7; old 2 becomes 3.
-    hunks = {"m.py": [Hunk(0, 0, 1, 1)]}
-    assert coverage_order(c, prev, hunks) == ["t3", "t1", "t2"]
-    assert coverage_order(c, None, None) == ["t1", "t2", "t3"]
-    # Mutants sit on changed lines, so a rewritten line must keep the tests that ran it.
-    rewritten = commit("c", changed={"m.py": {5}})
-    assert coverage_order(rewritten, prev, {"m.py": [Hunk(5, 2, 5, 1)]})[:2] == ["t3", "t1"]
+def row(repo: str, position: int, policy: str, value: float, bugs: int = 1) -> Row:
+    names = [f"{m}_{b}" for m in ("catch", "missed") for b in (5, 10, 20, 30, 50)]
+    return {
+        "repo": repo, "sha": f"{repo}{position}", "position": position, "policy": policy,
+        "clock": "test", "split": "all", "bugs": bugs,
+        **dict.fromkeys([*names, "apfdc", "first"], value),
+    }  # fmt: skip
 
 
-def test_random_is_seeded_by_commit() -> None:
-    c = commit(tests={f"t{i}": 1.0 for i in range(20)})
-    assert policy_random(c, None, None) == policy_random(c, None, None)
-    assert sorted(policy_random(c, None, None)) == sorted(c.tests)
+def test_commits_and_repos_weigh_the_same() -> None:
+    rows = [
+        row("a", 0, "p", 1.0, bugs=9), row("a", 1, "p", 0.0), row("a", 2, "p", 0.5),
+        row("b", 0, "p", 0.0),
+    ]  # fmt: skip
+    scores = {s["repo"]: s for s in summarize(rows)["scores"]}
+    assert scores["a"]["catch_20"]["value"] == 0.5
+    assert scores["overall"]["catch_20"]["value"] == 0.25  # not 1.5 / 4
+    assert (scores["a"]["commits"], scores["overall"]["commits"]) == (3, 4)
+    # The second view pools bugs: 9 of 12 score 1, one scores 0.5.
+    assert scores["overall"]["by_bug"]["catch_20"] == pytest.approx(9.5 / 12)
+    assert scores["a"]["catch_20"]["low"] <= 0.5 <= scores["a"]["catch_20"]["high"]
 
 
-def test_run_backtest_pools_and_splits() -> None:
-    prev = commit("p", coverage={"t3": {"m.py": {1}}})
-    c = commit("c", changed={"m.py": {1}})
-    result = run_backtest([prev, c], hunks=lambda a, b: {}, budgets=[50, 100])
-    assert result["all"]["all"][100] == 1.0
-    assert result["coverage"]["new"][50] == pytest.approx(0.5)  # p in suite order, c: t3 first
-    assert result["all"]["new"][50] == 0.0
-    assert set(result) == {"all", "random", "coverage"}
+def test_differences_are_paired_by_commit() -> None:
+    # The two policies move together, so their difference is certain although each varies.
+    rows = [row("a", i, "p", (i % 7) / 10 + 0.2) for i in range(60)]
+    rows += [row("a", i, "q", (i % 7) / 10) for i in range(60)]
+    found = [d for d in summarize(rows)["differences"] if d["repo"] == "a"]
+    assert {d["block"] for d in found} == {10, 20, 40}
+    for d in found:
+        assert (d["a"], d["b"]) == ("p", "q")
+        assert (d["value"], d["low"], d["high"]) == pytest.approx((0.2, 0.2, 0.2))
 
 
-def test_load_from_dataset(tmp_path: Path) -> None:
-    def crow(sha: str, position: int, ok: bool) -> Row:
-        return {
-            "repo": "r", "sha": sha, "parent": "x", "position": position,
-            "committed_at": "2024-01-01T00:00:00+00:00", "changed_files": 1,
-            "changed_lines": 1, "python": "3.12", "strategy": "editable", "install_ok": True,
-            "baseline_ok": ok, "tests": 2, "mutants": 2, "tree_clean": True,
-            "baseline_seconds": 3.0, "overhead_seconds": 1.5,
-        }  # fmt: skip
-
-    def trow(sha: str, test: str, second: str) -> Row:
-        return {
-            "repo": "r", "sha": sha, "test_id": test, "outcome_1": "passed",
-            "outcome_2": second, "flaky": second != "passed", "seconds": 0.5,
-        }  # fmt: skip
-
-    def mrow(sha: str, mid: str, kind: str, catchers: int) -> Row:
-        return {
-            "repo": "r", "sha": sha, "mutant_id": mid, "file": "m.py", "line": 4, "kind": kind,
-            "operator": "compare", "before": "a", "after": "b", "status": "caught",
-            "tests_run": 2, "catchers": catchers, "seconds": 1.0,
-        }  # fmt: skip
-
-    write_shard(
-        tmp_path / "s" / "a",
-        {
-            "commits": [crow("a", 0, True)],
-            "tests": [trow("a", "t::z", "passed"), trow("a", "t::y", "failed")],
-            "mutants": [mrow("a", "m1", "new", 1), mrow("a", "m2", "modified", 0)],
-            "kills": [{"repo": "r", "sha": "a", "mutant_id": "m1", "test_id": "t::z"}],
-            "coverage": [
-                {"repo": "r", "sha": "a", "test_id": "t::z", "file": "m.py", "lines": "3-4"},
-                {"repo": "r", "sha": "a", "test_id": "t::z", "file": "n.py", "lines": "1"},
-            ],
-        },
-    )
-    write_shard(tmp_path / "s" / "b", {"commits": [crow("b", 1, False)]})
-    write_shard(
-        tmp_path / "s" / "c",
-        {"commits": [crow("c", 2, True)], "mutants": [mrow("c", "m3", "new", 0)]},
-    )
-    repos = [{"repo": "r", "url": "u", "branch": "main", "config_hash": "h"}]
-    merge([tmp_path / "s" / x for x in "abc"], repos, tmp_path / "v1", {})
-
-    c, after = load(tmp_path / "v1")  # b has no clean baseline
-    assert after.sha == "c"
-    assert after.coverage == {}  # no commit after c reads it
-    assert (c.sha, c.overhead) == ("a", 1.5)
-    assert c.tests == {"t::z": 0.5}  # the flaky test is left out
-    assert c.mutants == {"m1": "new"}  # m2 was caught by nothing
-    assert c.killers == {"m1": {"t::z"}}
-    assert c.changed == {"m.py": {4}}
-    assert c.coverage == {"t::z": {"m.py": {3, 4}}}  # n.py: c did not change it
+def test_rows_out_of_order_give_the_same_summary() -> None:
+    rows = [row("a", i, "p", (i % 7) / 10) for i in range(60)]
+    assert summarize(rows) == summarize(rows[::-1])
 
 
-def test_git_hunks(tmp_path: Path) -> None:
-    def git(*args: str) -> str:
-        return subprocess.run(
-            ["git", *args], cwd=tmp_path, check=True, capture_output=True, text=True
-        ).stdout.strip()
+def test_backtest_writes_the_same_files_twice(sample: Sample, tmp_path: Path) -> None:
+    dataset = sample.write()
+    for out in ("one", "two"):
+        backtest(dataset, [(sample.cfg, sample.clone)], tmp_path / out)
+    first = (tmp_path / "one" / "results.json").read_bytes()
+    assert first == (tmp_path / "two" / "results.json").read_bytes()
+    results = json.loads(first)
+    assert results["dataset"]["label_version"] == 3
+    assert results["repos"] == {"pkg": {"commits": 4, "bugs": 5}}
+    assert pq.read_table(tmp_path / "one" / "scores.parquet").num_rows > 0  # pyright: ignore[reportUnknownMemberType]
 
-    git("init", "-q")
-    git("config", "user.email", "t@example.com")
-    git("config", "user.name", "t")
-    (tmp_path / "src").mkdir()
-    (tmp_path / "src" / "m.py").write_text("a = 1\nb = 2\n")
-    git("add", ".")
-    git("commit", "-qm", "one")
-    first = git("rev-parse", "HEAD")
-    (tmp_path / "src" / "m.py").write_text("a = 1\nx = 0\nb = 2\n")
-    git("commit", "-qam", "two")
-    second = git("rev-parse", "HEAD")
-    hunks = git_hunks(tmp_path, ("src",))
-    assert hunks(commit(first), commit(second)) == {"src/m.py": [Hunk(1, 0, 2, 1)]}
+
+def test_backtest_command(sample: Sample, tmp_path: Path) -> None:
+    cfg = tmp_path / "pkg.toml"
+    cfg.write_text(f'name = "pkg"\nurl = "{sample.clone.as_posix()}"\n')
+    args = ["backtest", str(sample.write()), "--repo", str(cfg)]
+    args += ["--out", str(tmp_path / "out"), "--work", str(tmp_path / "work")]
+    done = CliRunner().invoke(app, args)
+    assert done.exit_code == 0, done.output
+    assert "| coverage |" in done.output
+    assert (tmp_path / "out" / "results.json").exists()
+
+
+def test_backtest_command_says_which_repo_is_missing(sample: Sample, tmp_path: Path) -> None:
+    cfg = tmp_path / "x.toml"
+    cfg.write_text(f'name = "x"\nurl = "{sample.clone.as_posix()}"\n')
+    args = ["backtest", str(sample.write()), "--repo", str(cfg), "--work", str(tmp_path / "work")]
+    done = CliRunner().invoke(app, args)
+    assert done.exit_code == 1
+    assert "x: no caught bugs in the dataset" in done.output
+
+
+@pytest.mark.parametrize("name", ["x.toml", "../pkg", "sub/x.toml"])
+def test_repo_names_in_a_dataset_are_never_used_as_paths(sample: Sample, name: str) -> None:
+    dataset = sample.write()
+    (dataset / "manifest.json").write_text(json.dumps({"repos": {name: {}}}))
+    done = CliRunner().invoke(app, ["backtest", str(dataset)])
+    assert done.exit_code == 1
+    assert "bad repo name in the dataset" in done.output

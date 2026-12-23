@@ -1,12 +1,14 @@
 """Command line entry point: `ctm`."""
 
 import json
+import re
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
 from ctm import __version__
+from ctm.backtest import backtest, main_table
 from ctm.build import ShardError, build_shards, merge_repos
 from ctm.build import build as build_dataset
 from ctm.config import load_config
@@ -167,3 +169,28 @@ def validate(folder: Annotated[Path, typer.Argument(help="Dataset folder.")]) ->
     if problems:
         raise typer.Exit(1)
     typer.echo(f"{folder}: valid")
+
+
+@app.command("backtest")
+def backtest_command(
+    folder: Annotated[Path, typer.Argument(help="Dataset folder.")],
+    repo: Annotated[
+        list[str] | None, typer.Option(help="Config name or path; default: every repo in it.")
+    ] = None,
+    out: Annotated[Path, typer.Option(help="Folder for the results.")] = Path("data/backtest"),
+    work: Annotated[Path, typer.Option(help="Clones.")] = Path(".work"),
+) -> None:
+    """Replay every test ordering through a dataset's history and score it."""
+    names = repo or sorted(json.loads((folder / "manifest.json").read_text("utf-8"))["repos"])
+    for name in [] if repo else names:  # only the user may name a config by its path
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+            typer.echo(f"bad repo name in the dataset: {name!r}", err=True)
+            raise typer.Exit(1)
+    configs = [load_config(name) for name in names]
+    clones = [(c, ensure_clone(c.url, work.resolve() / "clones" / c.name)) for c in configs]
+    try:
+        results = backtest(folder, clones, out)
+    except ValueError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(main_table(results))
