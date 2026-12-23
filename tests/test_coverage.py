@@ -1,6 +1,7 @@
 import itertools
 from pathlib import Path
 
+import pytest
 from coverage import CoverageData
 from hypothesis import given
 from hypothesis import strategies as st
@@ -109,3 +110,8 @@ def test_coverage_commands(tmp_path: Path) -> None:
     assert env["COVERAGE_FILE"] == str(tmp_path / "w" / ".coverage")
     assert env["PYTHONPATH"] == str(tmp_path / "src")
     assert env["COVERAGE_CORE"] == "ctrace"
+
+
+def test_absurd_line_numbers_are_refused() -> None:
+    with pytest.raises(ValueError, match="line number"):
+        from_ranges("9999998-9999999")

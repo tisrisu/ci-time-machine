@@ -61,11 +61,17 @@ def to_ranges(lines: Iterable[int]) -> str:
     return ",".join(parts)
 
 
+MAX_LINE = 1_000_000  # a damaged dataset must not fill the memory
+
+
 def from_ranges(text: str) -> set[int]:
     out: set[int] = set()
     for part in filter(None, text.split(",")):
         lo, _, hi = part.partition("-")
-        out.update(range(int(lo), int(hi or lo) + 1))
+        last = int(hi or lo)
+        if last > MAX_LINE:
+            raise ValueError(f"line number too large: {last}")
+        out.update(range(int(lo), last + 1))
     return out
 
 

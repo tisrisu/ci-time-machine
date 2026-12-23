@@ -19,9 +19,12 @@ def module_name(path: str) -> str:
 
 def renamed_files(repo: Path, parent: str, commit: str) -> dict[str, str]:
     """Python files renamed or moved by `commit`: {old path: new path}."""
-    out = git(repo, "diff", "-M", "--name-status", "--no-color", parent, commit)
+    return parse_renames(git(repo, "diff", "-M", "--name-status", "--no-color", parent, commit))
+
+
+def parse_renames(name_status: str) -> dict[str, str]:
     renames: dict[str, str] = {}
-    for line in out.splitlines():
+    for line in name_status.splitlines():
         parts = line.split("\t")
         if len(parts) == 3 and parts[0].startswith("R") and parts[1].endswith(".py"):
             renames[parts[1]] = parts[2]

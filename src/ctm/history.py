@@ -74,6 +74,62 @@ def diff_text(repo: Path, commit: str, parent: str, source_dirs: tuple[str, ...]
     ).stdout
 
 
+def check_hash(text: str) -> str:
+    """A hash read from a dataset goes to git, which must not take it for an option."""
+    if not re.fullmatch(r"[0-9a-f]{40}", text):
+        raise ValueError(f"not a commit hash: {text[:60]!r}")
+    return text
+
+
+def diff_many(
+    repo: Path,
+    pairs: Sequence[tuple[str, str]],
+    options: Sequence[str],
+    paths: Sequence[str] = (),
+) -> list[str]:
+    """`git diff -M <options> <base> <commit>` for many (base, commit) pairs in one process.
+
+    Starting git once per commit takes a minute for a few hundred commits on Windows.
+    """
+    out: list[str] = []
+    todo = list(pairs)
+    while todo:  # a commit names its diff in the output, so it can only be asked for once a run
+        batch: dict[str, str] = {}
+        later: list[tuple[str, str]] = []
+        for base, sha in todo:
+            if later or sha in batch:
+                later.append((base, sha))
+            else:
+                batch[sha] = base
+        text = subprocess.run(
+            [
+                "git",
+                "diff-tree",
+                "--stdin",
+                "-r",
+                "-M",
+                "--no-color",
+                "--no-ext-diff",
+                *options,
+                "--",
+                *paths,
+            ],
+            cwd=repo,
+            input="".join(f"{sha} {base}\n" for sha, base in batch.items()),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=True,
+        ).stdout
+        # Every line of a diff has a prefix, so a bare hash can only be a heading.
+        _, *parts = re.split(r"^([0-9a-f]{40})\n", text, flags=re.MULTILINE)
+        found = dict(zip(parts[::2], parts[1::2], strict=True))
+        out += [found.get(sha, "") for sha in batch]
+        todo = later
+    return out
+
+
 def changed_lines(
     repo: Path, commit: str, parent: str, source_dirs: tuple[str, ...] = ("src",)
 ) -> dict[str, dict[int, str]]:
