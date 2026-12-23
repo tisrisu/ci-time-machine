@@ -166,7 +166,11 @@ def run_suite(
     tail = (proc.stdout + proc.stderr)[-2000:]
     if not junit.exists():
         return SuiteRun("no-report", proc.returncode, wall, output_tail=tail)
-    return SuiteRun("ok", proc.returncode, wall, parse_junit(junit), tail)
+    try:
+        results = parse_junit(junit)
+    except ET.ParseError:  # pytest died while it wrote the report, e.g. at the memory limit
+        return SuiteRun("no-report", proc.returncode, wall, output_tail=tail)
+    return SuiteRun("ok", proc.returncode, wall, results, tail)
 
 
 @dataclass

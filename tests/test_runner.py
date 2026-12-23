@@ -140,6 +140,19 @@ def test_run_suite_no_report(tmp_path: Path) -> None:
     assert run.status == "no-report" and "--bad" in run.output_tail
 
 
+def test_run_suite_report_cut_off(tmp_path: Path) -> None:
+    """pytest ran out of memory while it wrote the report, and the whole shard stopped."""
+    write_suite(tmp_path, "def test_ok():\n    pass\n")
+    (tmp_path / "conftest.py").write_text(
+        "from pathlib import Path\n"
+        "def pytest_unconfigure(config):\n"
+        '    Path(config.option.xmlpath).write_text(\'<?xml version="1.0" encoding="utf-8"?>\')\n'
+    )
+    cfg = RepoConfig(name="x", url="u")
+    run = run_suite(Path(sys.executable), cfg, tmp_path, tmp_path / "j.xml")
+    assert run.status == "no-report" and run.results == {}
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="the memory limit is Linux only")
 def test_endless_list_fails_its_test_only(tmp_path: Path) -> None:
     (tmp_path / "tests").mkdir()

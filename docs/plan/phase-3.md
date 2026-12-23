@@ -69,6 +69,14 @@ Found on 2026-12-22, while preparing Phase 4.
 - **Fix.** Work trees get an empty `pytest.ini` in the folder above them, and pytest gets the project as `--rootdir`. A run without any test is now `no-report`, never `survived`. `ctm validate` has two new rules, for build folders in test ids and for untested mutants on covered lines; it rejects 1.0 and 1.1. The label version is now 3, so the weekly job refuses to add to the old releases.
 - **Checked.** One affected commit of each repo was built again on the laptop. networkx `68206456b`: 6 of 6 mutants went from `survived` with no test run to `caught`. more-itertools `73b4b905e`: clean ids, all 3 labels as before.
 
+## The rebuild for 2.0
+
+The first full build with the fix, run `51141028561` on 2026-12-22, finished 59 of 60 shard jobs.
+
+- **The lost job.** In networkx commit `33d7236db9`, pytest died while it wrote its report and left only the XML header. Our code could not read it, and the error stopped the job. The mutant is most likely `if w in lowlink`, which would add to a list without end until the memory limit is reached; it was not run again to confirm this. A report that is cut off now counts as `no-report` for that one mutant.
+- **The 59 finished jobs.** The validator's rules hold on them, apart from the four commits the lost job left out. networkx catches 79.5% of its labelled mutants, against 25% in 1.1, and commits before and after position 5914 now agree (79.6% and 79.2%).
+- **An unreliable click test.** 23 of click's 2,126 mutants changed between `caught` and `survived` since 1.1. All 23 come from `test_echo_via_pager`, which also accounts for every flaky row in click's clean runs. 54 click mutants are caught by this test alone, most of them in the pager code it tests. Older releases have the same noise.
+
 ## Record of checks
 
 Filled in as each check is done. Last updated 2026-12-22.
