@@ -51,13 +51,14 @@ def resampled_means(
     """Means of `n` circular block resamples.
 
     Blocks run on from the last commit to the first. If they stopped at the ends, the first
-    and last commits would be drawn too rarely and the interval would be off centre.
+    and last commits would be drawn too rarely and the interval would be off centre. A block
+    is at most a quarter of the series: longer ones make a few commits look like certainty.
 
     The same seed and length pick the same blocks, so two policies' means can be compared
     resample by resample.
     """
     size = len(values)
-    block = min(block, size)
+    block = max(1, min(block, size // 4))
     sums = [0.0, *itertools.accumulate([*values, *values])]
     full, rest = divmod(size, block)
     rng = random.Random(f"{seed} {size} {block}")
