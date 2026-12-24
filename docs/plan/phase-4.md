@@ -34,7 +34,7 @@ Seconds and shares are medians per commit. The plan was first written with v1.1;
 
 ### Details settled while building
 
-All but the last were fixed before any new policy had been scored on v2.0.
+All but the last two were fixed before any new policy had been scored on v2.0.
 
 - **A test time recorded as 0 counts as 0.25 ms.** pytest rounds to a millisecond, and half of click's tests, 78% of marshmallow's, 84% of more-itertools' and 33% of networkx' are recorded as 0. Left at zero, any number of them would be free.
 - **Changed lines come from the git diff.** The Phase 2 backtest used the lines of the planted bugs, which a real CI does not know.
@@ -44,6 +44,11 @@ All but the last were fixed before any new policy had been scored on v2.0.
 - **`history` weighs each test by its share of the earlier catches in the changed files,** and a catch counts half after 50 commits.
 - **Difficulty is the number of tests that catch a bug:** 1 to 5, 6 to 20, 21 to 100, over 100.
 - **Resampling blocks wrap around (changed after the first full run).** With blocks that stop at the ends, the first and last commits are drawn too rarely. On marshmallow the resamples averaged 73% for a score of 79%, and the score lay outside its own interval. Blocks now run on from the last commit to the first, so every commit is drawn equally often. Scores do not change, only intervals.
+- **A block is at most a quarter of the commits (changed when the splits were first read).** Some groups have fewer commits than a block. Wrapped blocks then cover every commit each time and the interval has no width: networkx bugs that over 100 tests catch showed "39.9% (39.9 to 39.9%)" from 17 commits. marshmallow, with 49 commits, now uses blocks of 12.
+- **For the testmon comparison, `coverage` "chooses" the new tests and those that ran a changed line.** The policy ranks and has no cut-off of its own.
+- **networkx gets 5 commits in the testmon comparison, run with 4 workers.** Even so, recording one commit takes about 8 minutes, so 15 commits would take well over two hours.
+- **testmon runs with `--testmon-forceselect` (added after a first run).** click's settings contain `-m`, which makes testmon run everything. The first results showed it choosing all but 3 tests on 8 of 15 click commits.
+- **Tests that are skipped on the machine doing the comparison do not count, nor do bugs only they catch.** The dataset was built on Linux and testmon ran on Windows, where click's editor and pager tests are skipped. In the first run that looked like testmon missing every bug on two commits.
 
 ## Tasks
 
@@ -60,7 +65,7 @@ All but the last were fixed before any new policy had been scored on v2.0.
 | 9 | Charts with the oracle line, and the new-versus-modified chart | `scripts/eval_charts.py`, `docs/img/` | drawn from the results file only |
 | 10 | `docs/eval.md` v1 | `docs/eval.md` | every number matches the results file; main metric for Phase 5 written down |
 
-Tasks 1 to 7 are the first pull request, 8 to 10 the second. `scripts/first_result.py` is removed in the second one, once the new charts replace its chart in the README.
+Tasks 1 to 7 are the first pull request, 8 to 10 the second. `scripts/first_result.py` was removed in the second one, when the new chart replaced its chart in the README.
 
 ## Risks
 
@@ -85,21 +90,16 @@ Tasks 1 to 7, 2026-12-23, on dataset v2.0 unless stated otherwise.
 | Hostile dataset | Repo names, commit hashes and line numbers from a dataset are checked before use; each check was seen to fail with its guard off |
 | Test suite | 241 passed, 1 skipped, 0 failed; 98% coverage |
 
-Overall scores (mean of the four repos, 95% intervals). `docs/eval.md` will discuss them.
+Tasks 8 to 10, 2026-12-24.
 
-| Policy | Caught at 20% of test time | APFD-c, test time | Caught at 20% of full time | APFD-c, full time |
-|---|---|---|---|---|
-| all | 49.1% (44.0% to 53.9%) | 67.2% (63.8% to 70.5%) | 7.9% (5.3% to 10.8%) | 35.0% (31.5% to 38.0%) |
-| random | 70.2% (66.0% to 74.3%) | 80.5% (78.1% to 82.7%) | 21.5% (17.7% to 24.9%) | 42.1% (39.8% to 44.1%) |
-| fastest-first | 85.1% (81.4% to 89.0%) | 91.7% (90.0% to 93.6%) | 41.1% (34.0% to 46.9%) | 50.8% (48.0% to 52.9%) |
-| name-match | 87.1% (84.3% to 90.2%) | 92.2% (90.6% to 93.9%) | 39.6% (32.7% to 45.3%) | 50.2% (47.4% to 52.4%) |
-| import-graph | 84.9% (81.4% to 88.3%) | 91.7% (90.0% to 93.4%) | 38.3% (31.0% to 44.1%) | 50.0% (47.3% to 52.1%) |
-| history | 77.8% (74.4% to 81.2%) | 84.0% (81.5% to 86.3%) | 29.1% (24.2% to 33.9%) | 43.0% (40.7% to 45.6%) |
-| coverage | 96.5% (95.3% to 97.7%) | 97.4% (96.5% to 98.2%) | 41.6% (34.5% to 47.2%) | 51.9% (49.3% to 54.0%) |
-| coverage-oracle | 97.3% (96.4% to 98.2%) | 98.1% (97.4% to 98.8%) | 42.3% (35.0% to 48.0%) | 52.5% (49.9% to 54.5%) |
+| Check | Result |
+|---|---|
+| testmon comparison | 49 of 50 commits compared; on one click commit every bug needs a test that Windows skips |
+| A rerun without a change | testmon chooses no test, so what it chooses comes from the commit |
+| A broken testmon run | Reported as an error and not as an empty choice; seen to fail before the guard |
+| Security review of the comparison script | Three findings, all fixed: commits must be on the project's own branch, package versions are fixed, secrets are not passed to the tests |
+| Charts and tables | Drawn from `docs/eval-data` only; `tests/test_eval_doc.py` fails when a table in `eval.md` differs from the data |
+| Main measure for Phase 5 | Written down in `eval.md` before the ranker exists |
+| Test suite | 260 passed, 1 skipped, 0 failed; 98% coverage |
 
-Seen so far:
-
-- **`coverage` is not best everywhere.** On more-itertools and networkx, `fastest-first` does as well.
-- **On click and marshmallow no policy finds anything at 20% of full time,** as expected: start-up alone uses more than that.
-- **`history` depends on the project.** It comes second to `coverage` on click and marshmallow, but does no better than `random` on more-itertools.
+The results are in [eval.md](../eval.md).
