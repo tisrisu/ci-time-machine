@@ -8,11 +8,17 @@ Work in progress. The plan is in [docs/plan](docs/plan/summary.md).
 
 1,200 commits of four Python projects, 7,480 planted bugs and which tests caught each one. Free to download from [Hugging Face](https://huggingface.co/datasets/tisrisu/ci-time-machine) or the [GitHub releases](https://github.com/tisrisu/ci-time-machine/releases/tag/dataset-v2.0). How to load it, the numbers and how it was built: [docs/dataset.md](docs/dataset.md). Do not use the older versions 1.0 and 1.1: most of their networkx results are [wrong](docs/plan/phase-3.md#wrong-labels-in-10-and-11).
 
-## First result
+## Which tests should run first?
 
-![Planted bugs caught against time spent, for three test orderings, on 300 click commits](docs/img/first-result.svg)
+![Planted bugs caught against the share of time spent, for every ordering, with and without start-up](docs/img/eval-budget.svg)
 
-300 commits of [click](https://github.com/pallets/click) (2023-08 to 2026-12), 2,126 planted bugs, 1,215 of them caught by at least one test. Running first the tests that covered the changed lines in the previous commit catches 68% of the bugs in modified lines after 5% of the test time; the usual order catches 34% and a random order 58%. On a suite this fast, though, pytest's fixed start-up (about 10 s against 5 s of tests) dwarfs the tests themselves: counting it, no ordering catches anything in the first half of the run (top row). The full engine and the other repos come in Phase 4.
+Seven ways to order the tests, replayed over 449 commits of the four projects. Each one sees only what a CI system would have known at that commit.
+
+- Running first the tests that ran the changed lines last time (`coverage`) finds 96.5% of the planted bugs in the first 20% of test time. The usual order finds 49.1%, a random order 70.2%.
+- On two of the four projects, simply running the fastest tests first does as well.
+- On suites that take a second or two, ordering saves almost nothing, because pytest's start-up is most of the run (right-hand chart).
+
+All results, with intervals, a comparison with pytest-testmon, and what could be wrong with them: [docs/eval.md](docs/eval.md).
 
 Query the dataset:
 
