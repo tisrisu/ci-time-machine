@@ -1,3 +1,4 @@
+import itertools
 import random
 
 import pytest
@@ -51,16 +52,20 @@ def test_start_up_delays_every_catch_and_makes_the_run_longer() -> None:
 
 
 def test_a_resample_is_made_of_runs_of_neighbours() -> None:
-    # With blocks as long as the series there is only one possible resample.
-    values = [0.0, 1.0, 5.0, 2.0]
-    assert resampled_means(values, block=4, seed="s", n=5) == pytest.approx([2.0] * 5)
-    assert resampled_means(values, block=99, seed="s", n=5) == pytest.approx([2.0] * 5)
-    # Blocks of 3 cut to 4 values: 3 in a row, running on from the end to the start, plus one.
-    round_trip = [*values, *values]
-    possible = {(sum(round_trip[i : i + 3]) + values[j]) / 4 for i in range(4) for j in range(4)}
-    assert {round(x, 9) for x in resampled_means(values, 3, "s", 200)} == {
-        round(x, 9) for x in possible
-    }
+    values = [0.0, 1.0, 5.0, 2.0, 7.0, 3.0, 11.0, 4.0]
+    # 8 values in blocks of 2, each running on from the end to the start.
+    pairs = [values[i] + values[(i + 1) % 8] for i in range(8)]
+    possible = {round(sum(four) / 8, 9) for four in itertools.product(pairs, repeat=4)}
+    found = {round(x, 9) for x in resampled_means(values, 2, "s", 500)}
+    assert found <= possible
+    assert len(found) > 20
+
+
+def test_few_commits_do_not_look_certain() -> None:
+    # Blocks as long as the series would always give its mean, so an interval of no width.
+    values = [0.0, 1.0] * 8
+    low, high = interval(resampled_means([*values, 0.0, 0.0], 20, "s", 2000))
+    assert high - low > 0.1
 
 
 def test_same_seed_same_interval() -> None:

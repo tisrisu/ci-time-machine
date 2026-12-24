@@ -31,11 +31,13 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 
 [tool.pyright]
 include = ["src", "tests", "scripts"]
+extraPaths = ["scripts"]
 pythonVersion = "3.13"
 typeCheckingMode = "strict"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["scripts"]
 addopts = "-q --strict-markers"
 markers = ["network: needs PyPI access (installs packages with uv)"]
 
