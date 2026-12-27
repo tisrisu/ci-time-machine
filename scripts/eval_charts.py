@@ -3,7 +3,8 @@
     uv run --group report python scripts/eval_charts.py docs/eval-data
 
 The folder holds `results.json` from `ctm backtest` and the `testmon-<repo>.json` files
-from scripts/compare_testmon.py.
+from scripts/compare_testmon.py. `ranker.json` is the `results.json` of the one scoring run of
+the learned ranker, on the last 70% of the commits.
 """
 
 import json
@@ -20,7 +21,7 @@ from compare_testmon import summary_table
 
 from ctm.backtest import OVERALL, SPLITS, main_table
 from ctm.metrics import BLOCK, BUDGETS
-from ctm.policies import ORACLE, POLICIES
+from ctm.policies import ORACLE, PERFECT, POLICIES
 
 IMAGES = Path("docs/img")
 INK, MUTED, GRID = "#191919", "#666666", "#e7e7e7"
@@ -28,6 +29,7 @@ BLUE, ORANGE, AQUA, GREY = "#257de0", "#f47230", "#00b894", "#b5b5b5"
 # The policies with a role in the story get a colour; the rest stay grey context.
 COLOURS = {"coverage": BLUE, "fastest-first": ORANGE, "random": AQUA, "all": INK}
 NAMES = [*POLICIES, ORACLE]
+RANKERS = ["affected", "ranker", "ranker-own", "ranker-own-history"]
 
 Results = Mapping[str, Any]
 Scores = dict[tuple[str, str, str, str], Mapping[str, Any]]
@@ -96,6 +98,74 @@ def tables(results: Results, testmon: Sequence[Mapping[str, Any]]) -> dict[str, 
         ),
         "testmon": summary_table(testmon),
     }
+
+
+def _gains(ranker: Results, metric: str, over: str = "coverage") -> dict[str, Mapping[str, float]]:
+    """How far each policy is ahead of `over` on the mean of the repos, in points."""
+    return {
+        d["b"]: {"value": -100 * d["value"], "low": -100 * d["high"], "high": -100 * d["low"]}
+        for d in ranker["differences"]
+        if (d["a"], d["repo"], d["clock"], d["metric"], d["block"])
+        == (over, OVERALL, "test", metric, BLOCK)
+    }
+
+
+def ranker_tables(ranker: Results) -> dict[str, str]:
+    """The tables of docs/eval.md about the learned ranker."""
+    scores = scores_by_key(ranker)
+    repos = list(ranker["repos"])
+
+    def cells(policy: str) -> list[str]:
+        each = {r: scores[r, policy, "test", "all"]["catch_20"]["value"] for r in repos}
+        three = [v for r, v in each.items() if r != "networkx"]
+        overall = scores[OVERALL, policy, "test", "all"]["catch_20"]["value"]
+        return [f"{v:.1%}" for v in (overall, *each.values(), sum(three) / len(three))]
+
+    def gain(name: str, metric: str, over: str) -> str:
+        g = _gains(ranker, metric, over)[name]
+        return f"{g['value']:+.2f} ({g['low']:.2f} to {g['high']:.2f})"
+
+    head = [OVERALL, *repos, "without networkx"]
+    pairs = [*((p, "coverage") for p in RANKERS), ("ranker", "affected")]
+    names = ["coverage", *RANKERS, ORACLE, PERFECT]
+    left_out = sorted({p for _, p, *_ in scores if " without " in p})
+    return {
+        "candidates": _table(
+            ["", "Caught at 20% of test time (decides)", "APFD-c, test time"],
+            [
+                [f"{p} against {over}", gain(p, "catch_20", over), gain(p, "apfdc", over)]
+                for p, over in pairs
+            ],
+        ),
+        "held-out": _table(["Policy", *head], [[p, *cells(p)] for p in names]),
+        "without": _table(["Model", *head], [[p, *cells(p)] for p in ["ranker", *left_out]]),
+    }
+
+
+def ranker_chart(ranker: Results) -> None:
+    """How far each candidate is ahead of `coverage`, with intervals."""
+    fig, axes = _figure(2, (10, 3.2), sharey=True, sharex=True)
+    names = [*RANKERS, ORACLE, PERFECT][::-1]
+    for ax, metric, title in zip(
+        axes, ("catch_20", "apfdc"), ("Caught at 20% of test time (decides)", "APFD-c"), strict=True
+    ):
+        gains = _gains(ranker, metric)
+        for y, policy in enumerate(names):
+            g = gains[policy]
+            colour = BLUE if policy in ("affected", "ranker") else MUTED
+            ax.plot([g["low"], g["high"]], [y, y], color=colour, linewidth=2, alpha=0.5)
+            ax.plot(g["value"], y, "o", color=colour, markersize=8, markeredgecolor="white")
+        ax.axvline(0, color=INK, linewidth=1)
+        ax.set_title(title, loc="left", color=INK, fontsize=11)
+        _style(ax)
+    axes[0].set_yticks(range(len(names)), names, color=INK)
+    fig.supxlabel(
+        "Percentage points ahead of coverage, with 95% intervals. Blue: could have shipped.",
+        color=MUTED,
+        fontsize=10,
+    )
+    fig.tight_layout()
+    _save(fig, "eval-ranker.svg")
 
 
 def _style(ax: Any) -> None:
@@ -236,7 +306,9 @@ def main() -> None:
     budget_chart(scores)
     repo_chart(scores, list(results["repos"]))
     line_kind_chart(scores)
-    for name, table in tables(results, testmon).items():
+    ranker = json.loads((Path(sys.argv[1]) / "ranker.json").read_text("utf-8"))
+    ranker_chart(ranker)
+    for name, table in (tables(results, testmon) | ranker_tables(ranker)).items():
         print(f"\n{name}\n\n{table}")
 
 

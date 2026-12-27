@@ -5,7 +5,8 @@ A backtest of seven ways to order a test suite, on dataset v2.0: 449 commits of 
 ## The short answer
 
 - **Run first the tests that ran the changed lines in the previous commit (`coverage`).** In the first 20% of test time it finds 96.5% of a commit's bugs (95% interval 95.3 to 97.6%). The usual order finds 49.1%, a random order 70.2%.
-- **There is little left to gain on this measure.** `coverage-oracle`, which cheats by using the commit's own coverage, reaches 97.3%.
+- **A learned ranker is not clearly better.** On the last 70% of the commits it is 0.47 points ahead of `coverage`, with an interval from 0.78 behind to 1.76 ahead. A simple rule, `affected`, does as well as the ranker. `coverage` stays the default.
+- **There is little left to gain on this measure.** `coverage-oracle`, which cheats by using the commit's own coverage, reaches 97.3%. An order that knows the answers gets 99.5% on the last 70% of the commits, where `coverage` gets 97.6%.
 - **What is missing is in brand-new lines.** There `coverage` finds 95.4% and the oracle 97.3%. On modified lines the two are level (97.0 and 96.8%).
 - **On two projects you do not need coverage at all.** On more-itertools and networkx, `fastest-first` does as well, and it needs only the last run's timings.
 - **On short suites, ordering saves almost nothing.** On click and marshmallow, pytest's start-up takes 74 and 90% of a run. No ordering finds anything in the first 20% of the full run. With start-up counted, `coverage` and `fastest-first` are level overall.
@@ -113,10 +114,64 @@ testmon is the usual tool for running only affected tests. It selects tests; it 
 
 - **testmon chooses more.** In 48 of 49 commits it chose every test that `coverage` did, and usually many others. 44% of the extra tests are in a test file that the commit changed.
 - **The extra tests matter now and then.** testmon caught every bug in 49 of 49 commits, `coverage` in 45. In 2 marshmallow commits `coverage` caught none.
-- **The reason is what counts as changed.** testmon works with whole functions, `coverage` with exact lines. When a commit changes a function's signature, or adds lines inside a function, no earlier test ran the exact lines that are new, but many ran the function. "Tests that ran any line of a changed function" is therefore the first idea to try in Phase 5.
+- **The reason is what counts as changed.** testmon works with whole functions, `coverage` with exact lines. When a commit changes a function's signature, or adds lines inside a function, no earlier test ran the exact lines that are new, but many ran the function. "Tests that ran any line of a changed function" is therefore the first idea to try in Phase 5. The [next section](#does-a-learned-ranker-do-better) has the result.
 - **This compares choices, not order.** Both columns of bugs caught count the whole choice, however long it takes. As a ranking, `coverage` still runs every other test afterwards, so it misses nothing in the end.
 
 Some limits. The comparison ran on Windows, while the dataset was built on Linux; tests that Windows skips are left out on both sides, and so are bugs that only those tests catch. One click commit had no other bugs. networkx has 5 commits, because recording one takes many minutes. testmon ran with `--testmon-forceselect`: click's own settings contain `-m`, and without that option testmon then runs the whole suite.
+
+## Does a learned ranker do better?
+
+Not clearly. **`coverage` stays the default.** Two candidates could have replaced it:
+
+- **`ranker`**, a LightGBM model that scores each test from five groups of features: coverage, imports, names, durations and the size of the change. For each project it was trained on the other three, because a new user has no planted bugs to train on.
+- **`affected`**, a rule of a few lines, taken from the comparison with testmon above: first the tests that ran a changed line, then those that ran a changed function, then a changed file.
+
+The rule for the decision was [fixed beforehand](#the-measure-for-phase-5): a candidate replaces `coverage` only if the whole 95% interval of its lead at 20% of test time lies above zero. Neither does. Leads are in percentage points, over the last 70% of each project's commits, 316 in all:
+
+|  | Caught at 20% of test time (decides) | APFD-c, test time |
+| --- | --- | --- |
+| affected against coverage | +0.67 (-0.02 to 1.56) | +0.66 (0.11 to 1.43) |
+| ranker against coverage | +0.47 (-0.78 to 1.76) | +0.43 (-0.23 to 1.24) |
+| ranker-own against coverage | -1.76 (-4.66 to 0.65) | -0.36 (-1.75 to 0.86) |
+| ranker-own-history against coverage | -1.44 (-4.00 to 0.39) | -0.22 (-1.31 to 0.77) |
+| ranker against affected | -0.20 (-1.13 to 0.62) | -0.23 (-0.54 to 0.03) |
+
+![How far each candidate is ahead of coverage, with intervals](img/eval-ranker.svg)
+
+- **`affected` misses by a hair,** and it is clearly ahead on APFD-c. That measure was fixed as the second one, which does not decide. `affected` needs no model and is the one to test again on new commits.
+- **The ranker does no better than `affected`.** Machine learning adds nothing here that a rule of a few lines does not.
+- **There was little to win.** `coverage` misses a bug on only 26 of the 316 commits. `affected` does better than it on 10 commits and worse on 4, the ranker better on 14 and worse on 10.
+
+Caught at 20% of test time. `answers-known` is an order that knows which tests catch the bugs, so nothing can beat it by much:
+
+| Policy | overall | click | marshmallow | more-itertools | networkx | without networkx |
+| --- | --- | --- | --- | --- | --- | --- |
+| coverage | 97.6% | 96.1% | 99.6% | 96.9% | 97.8% | 97.6% |
+| affected | 98.3% | 95.6% | 99.5% | 98.1% | 100.0% | 97.7% |
+| ranker | 98.1% | 96.5% | 97.7% | 98.2% | 100.0% | 97.5% |
+| ranker-own | 95.9% | 95.4% | 89.9% | 98.2% | 100.0% | 94.5% |
+| ranker-own-history | 96.2% | 95.1% | 92.6% | 98.2% | 98.8% | 95.3% |
+| coverage-oracle | 98.4% | 96.8% | 99.0% | 97.9% | 100.0% | 97.9% |
+| answers-known | 99.5% | 100.0% | 100.0% | 98.2% | 100.0% | 99.4% |
+
+- **On more-itertools and networkx the ranker reaches the maximum,** and so does `affected`, or nearly. The losses are on click and marshmallow. marshmallow has 35 commits here, and the ranker's loss there comes from two of them.
+- **Most of the lead comes from networkx,** whose bugs were only run against the test files that cover them, which favours orders based on coverage. Without it, `affected` is level with `coverage` and the ranker slightly behind.
+- **Training on a project's own past is worse,** with (`ranker-own-history`) or without (`ranker-own`) the bugs its tests caught before. At the start there are only 14 to 47 commits to learn from.
+
+The ranker with one group of features left out. These differences are small and were not tested, so they only describe:
+
+| Model | overall | click | marshmallow | more-itertools | networkx | without networkx |
+| --- | --- | --- | --- | --- | --- | --- |
+| ranker | 98.1% | 96.5% | 97.7% | 98.2% | 100.0% | 97.5% |
+| ranker without change | 98.7% | 97.0% | 99.5% | 98.2% | 100.0% | 98.2% |
+| ranker without coverage | 92.1% | 90.1% | 80.5% | 98.2% | 99.5% | 89.6% |
+| ranker without imports | 98.6% | 97.0% | 99.3% | 98.2% | 100.0% | 98.1% |
+| ranker without names | 98.3% | 97.3% | 97.9% | 98.2% | 100.0% | 97.8% |
+| ranker without time | 98.7% | 97.5% | 99.2% | 98.2% | 100.0% | 98.3% |
+
+Without coverage the ranker loses 6 points. Without any one of the others it does no worse. Picking the best of these rows now would be choosing by the answers, so none of them counts as a result.
+
+**How it was kept fair.** The settings were picked on the first 30% of commits, never on the project being tested, and [committed](../config/ranker.json) before the last 70% were scored, once. Tests in CI scramble the answers that a model must not see and check that no order changes. [plan/phase-5.md](plan/phase-5.md) has the details.
 
 ## How it was measured
 
@@ -137,6 +192,7 @@ The policies, their exact rules and every check are in [plan/phase-4.md](plan/ph
 - **marshmallow has only 49 commits with a caught bug.** Its intervals are wide.
 - **The usual order is a guess.** The dataset does not record it, so `all` runs tests in the order of their names, which is close.
 - **Bugs that made the suite hang or crash are left out**, because nobody knows which test would have caught them.
+- **The last 70% of the commits were not untouched.** The older policies had been scored on them before, and the idea behind `affected` came from a comparison that used some of them. The ranker and `affected` themselves had never been scored there.
 - **The way of making intervals changed twice after the first results were seen.** The first version gave intervals that missed their own score, and one that called a handful of commits certain. No score changed. The choice of block length does not touch the main result: `coverage` is ahead overall with blocks of 10, 20 and 40.
 
 ## The measure for Phase 5
@@ -148,12 +204,15 @@ Fixed here, before the learned ranker exists:
 - **There is not much room:** 0.8 points between `coverage` and the oracle at 20%. The oracle is not a maximum, but if the ranker is only level, the report will say so. The places to look are brand-new lines, bugs that few tests catch, and changes to lines nobody ran before.
 - **Dataset v2.0** stays fixed for this comparison.
 
+Added after the result: the oracle was the wrong yardstick for the room. It knows which tests run the changed lines, not which ones catch the bugs. An order that knows the answers is 1.9 points ahead of `coverage` on the scored commits.
+
 ## Do it yourself
 
 ```
 uv run ctm backtest <dataset folder>
 uv run python scripts/compare_testmon.py <dataset folder> --repo click
+uv run --group ranker ctm backtest <dataset folder> --part held-out --ranker config/ranker.json
 uv run --group report python scripts/eval_charts.py docs/eval-data
 ```
 
-The first takes about two minutes. The last one draws the charts and prints the tables on this page from the files in [eval-data](eval-data).
+The first takes about two minutes, the third about ten. The last one draws the charts and prints the tables on this page from the files in [eval-data](eval-data).

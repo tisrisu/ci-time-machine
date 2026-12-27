@@ -16,6 +16,7 @@ Seven ways to order the tests, replayed over 449 commits of the four projects. E
 
 - Running first the tests that ran the changed lines last time (`coverage`) finds 96.5% of the planted bugs in the first 20% of test time. The usual order finds 49.1%, a random order 70.2%.
 - On two of the four projects, simply running the fastest tests first does as well.
+- A learned ranker (LightGBM) is not clearly better than `coverage`: 0.47 points ahead on commits it was not tuned on, with a 95% interval from 0.78 behind to 1.76 ahead. By the rule fixed beforehand, `coverage` stays the default.
 - On suites that take a second or two, ordering saves almost nothing, because pytest's start-up is most of the run (right-hand chart).
 
 All results, with intervals, a comparison with pytest-testmon, and what could be wrong with them: [docs/eval.md](docs/eval.md).

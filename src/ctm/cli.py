@@ -8,10 +8,10 @@ from typing import Annotated
 import typer
 
 from ctm import __version__
-from ctm.backtest import Part, backtest, main_table
+from ctm.backtest import Part, backtest, dataset_version, main_table
 from ctm.build import ShardError, build_shards, merge_repos
 from ctm.build import build as build_dataset
-from ctm.config import load_config
+from ctm.config import RepoConfig, load_config
 from ctm.history import ensure_clone, first_parent_commits, sample_evenly
 from ctm.label import Cache
 from ctm.screen import commit_by_sha, read_records, report, run_screen, summarize
@@ -171,6 +171,20 @@ def validate(folder: Annotated[Path, typer.Argument(help="Dataset folder.")]) ->
     typer.echo(f"{folder}: valid")
 
 
+def _repos(folder: Path, repo: list[str] | None, work: Path) -> list[tuple[RepoConfig, Path]]:
+    """Config and clone of the chosen repos, or of every repo in the dataset."""
+    names = repo or sorted(json.loads((folder / "manifest.json").read_text("utf-8"))["repos"])
+    for name in [] if repo else names:  # only the user may name a config by its path
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+            typer.echo(f"bad repo name in the dataset: {name!r}", err=True)
+            raise typer.Exit(1)
+    configs = [load_config(name) for name in names]
+    if len({c.name for c in configs}) < len(configs):  # "Black" and "black" on Windows
+        typer.echo("a repo is listed twice", err=True)
+        raise typer.Exit(1)
+    return [(c, ensure_clone(c.url, work.resolve() / "clones" / c.name)) for c in configs]
+
+
 @app.command("backtest")
 def backtest_command(
     folder: Annotated[Path, typer.Argument(help="Dataset folder.")],
@@ -182,18 +196,45 @@ def backtest_command(
     part: Annotated[
         Part, typer.Option(help="The first 30% of each repo's commits, the rest, or all.")
     ] = "all",
+    ranker: Annotated[
+        Path | None, typer.Option(help="Settings from `ctm tune`: score the ranker as well.")
+    ] = None,
 ) -> None:
     """Replay every test ordering through a dataset's history and score it."""
-    names = repo or sorted(json.loads((folder / "manifest.json").read_text("utf-8"))["repos"])
-    for name in [] if repo else names:  # only the user may name a config by its path
-        if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
-            typer.echo(f"bad repo name in the dataset: {name!r}", err=True)
-            raise typer.Exit(1)
-    configs = [load_config(name) for name in names]
-    clones = [(c, ensure_clone(c.url, work.resolve() / "clones" / c.name)) for c in configs]
+    if ranker and part != "held-out":
+        typer.echo("--ranker needs --part held-out: its settings come from the others", err=True)
+        raise typer.Exit(1)
+    repos = _repos(folder, repo, work)
+    more = None
+    if ranker:
+        from ctm import ranker as model  # needs the dependency group `ranker`
+
+        history = {cfg.name: model.frames(folder, cfg, clone) for cfg, clone in repos}
+        more = model.held_out_orders(history, model.read_settings(ranker))
     try:
-        results = backtest(folder, clones, out, part)
+        results = backtest(folder, repos, out, part, more)
     except ValueError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from exc
     typer.echo(main_table(results))
+
+
+@app.command("tune")
+def tune_command(
+    folder: Annotated[Path, typer.Argument(help="Dataset folder.")],
+    repo: Annotated[
+        list[str] | None, typer.Option(help="Config name or path; default: every repo in it.")
+    ] = None,
+    out: Annotated[Path, typer.Option(help="File for the settings.")] = Path("data/ranker.json"),
+    work: Annotated[Path, typer.Option(help="Clones.")] = Path(".work"),
+) -> None:
+    """Pick the ranker's settings on the first 30% of each repo's commits."""
+    from ctm import ranker as model  # needs the dependency group `ranker`
+
+    repos = _repos(folder, repo, work)
+    history = {c.name: model.frames(folder, c, clone, tuning_only=True) for c, clone in repos}
+    found = {"dataset": dataset_version(folder), **model.tune(history)}
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(found, indent=1) + "\n", encoding="utf-8", newline="\n")
+    for name, own in found["repos"].items():
+        typer.echo(f"{name}: {own['chosen']}")
