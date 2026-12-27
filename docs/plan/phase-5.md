@@ -124,3 +124,17 @@ What tuning showed, as catch rate at 20% of test time. Each row is the mean of t
 
 - **The ranker is behind the simple rule on all four,** although its number is the best of 16 and so flattering. Here it learned from the first 30% of two repos; in the scoring run it learns from all commits of three.
 - **Nothing was changed because of this.** The features, the grid and the rule for what ships stay as decided above.
+
+Tasks 8 and 9, 2026-12-27. The settings were on GitHub (commit `e35b056`, 17:22) before the scoring run began (17:23).
+
+| Check | Result |
+|---|---|
+| Scoring run on the last 70% | Run once for all policies; a second run gives the same file |
+| `coverage` in this run against the table above | Same numbers for all four repos |
+| Decision | `ranker` +0.47 (-0.78 to 1.76), `affected` +0.67 (-0.02 to 1.56) at 20% of test time. Neither interval lies above zero, so `coverage` ships |
+| Other block lengths | Same decision with blocks of 10 and 40 |
+| Test suite | 315 passed, 1 skipped, 0 failed; 98% coverage |
+| `docs/eval.md` | A test compares its tables with the data, and another one checks the decision |
+
+- **At most 1.9 points could be gained, not 2.4.** On more-itertools even the order that knows the answers gets only 98.2% in the first 20% of test time.
+- **`affected` stays out of the normal backtest.** It did not qualify, and new commits are the fair place to test it again.
