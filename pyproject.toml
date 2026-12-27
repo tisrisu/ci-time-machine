@@ -61,6 +61,9 @@ dev = [
 publish = [
     "huggingface-hub>=2.8.0",
 ]
+ranker = [
+    "lightgbm>=4.7.0",
+]
 report = [
     "matplotlib>=3.11.2",
 ]

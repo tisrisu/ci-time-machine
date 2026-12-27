@@ -30,6 +30,7 @@ from ctm.replay import Bug, replay
 
 Row = dict[str, Any]
 Part = Literal["all", "tuning", "held-out"]
+Orders = Mapping[str, Mapping[str, list[str]]]  # commit -> policy -> its tests in order
 
 CLOCKS = ("test", "full")
 SPLITS: dict[str, Callable[[Bug], bool]] = {
@@ -47,15 +48,19 @@ BLOCKS = (10, BLOCK, 40)
 OVERALL = "overall"
 
 
-def score_repo(dataset: Path, cfg: RepoConfig, clone: Path, part: Part = "all") -> list[Row]:
-    """One row per commit, policy, clock and split."""
-    policies = POLICIES | CANDIDATES if part == "tuning" else POLICIES
+def score_repo(
+    dataset: Path, cfg: RepoConfig, clone: Path, part: Part = "all", more: Orders | None = None
+) -> list[Row]:
+    """One row per commit, policy, clock and split. `more` holds orders made elsewhere."""
+    # Once the ranker is there to be scored, nothing is left to pick, so candidates may be seen.
+    policies = POLICIES | CANDIDATES if part == "tuning" or more else POLICIES
     rows: list[Row] = []
     for step in replay(dataset, cfg, clone):
         if part != "all" and step.tuning != (part == "tuning"):
             continue
         truth = step.truth
         orders = {name: policy(step.past, step.change) for name, policy in policies.items()}
+        orders |= (more or {}).get(step.change.sha, {})
         orders[ORACLE] = coverage_oracle(step.past, step.change, truth.coverage)
         orders[PERFECT] = answers_known(truth)
         total = sum(truth.seconds.values())
@@ -105,6 +110,7 @@ def summarize(rows: Sequence[Row]) -> dict[str, list[Row]]:
         )
     )
     policies += sorted({r["policy"] for r in rows} - set(policies))
+    compared = [p for p in policies if " without " not in p]  # those only describe the ranker
 
     def resampled(
         split: str, clock: str, policy: str, repo: str, metric: str, block: int
@@ -154,7 +160,7 @@ def summarize(rows: Sequence[Row]) -> dict[str, list[Row]]:
         if split != "all":
             continue
         for (a, b), repo, metric, block in itertools.product(
-            itertools.combinations(policies, 2), [*present, OVERALL], MAIN_METRICS, BLOCKS
+            itertools.combinations(compared, 2), [*present, OVERALL], MAIN_METRICS, BLOCKS
         ):
             members = present if repo == OVERALL else [repo]
             # Both sides drew the same blocks, so this resamples the per-commit differences.
@@ -188,22 +194,30 @@ def _rounded(value: Any) -> Any:
     return value
 
 
+def dataset_version(dataset: Path) -> dict[str, Any]:
+    manifest = json.loads((dataset / "manifest.json").read_text(encoding="utf-8"))
+    return {k: manifest.get(k) for k in ("label_version", "sha256")}
+
+
 def backtest(
-    dataset: Path, repos: Sequence[tuple[RepoConfig, Path]], out: Path, part: Part = "all"
+    dataset: Path,
+    repos: Sequence[tuple[RepoConfig, Path]],
+    out: Path,
+    part: Part = "all",
+    more: Orders | None = None,
 ) -> dict[str, Any]:
     """Score all policies; write `results.json` and the per-commit `scores.parquet`."""
     rows: list[Row] = []
     counts: dict[str, dict[str, int]] = {}
     for cfg, clone in repos:
-        own = score_repo(dataset, cfg, clone, part)
+        own = score_repo(dataset, cfg, clone, part, more)
         if not own:
             raise ValueError(f"{cfg.name}: no caught bugs in the dataset")
         whole = [r for r in own if (r["policy"], r["clock"], r["split"]) == ("all", "test", "all")]
         counts[cfg.name] = {"commits": len(whole), "bugs": sum(r["bugs"] for r in whole)}
         rows += own
-    manifest = json.loads((dataset / "manifest.json").read_text(encoding="utf-8"))
     results: dict[str, Any] = {
-        "dataset": {k: manifest.get(k) for k in ("label_version", "sha256")},
+        "dataset": dataset_version(dataset),
         "part": part,
         "repos": counts,
         **_rounded(summarize(rows)),

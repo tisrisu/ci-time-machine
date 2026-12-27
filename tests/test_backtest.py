@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pyarrow.parquet as pq
 import pytest
-from sample_history import CORE, Sample, add_bug, add_test
+from sample_history import ADD, CORE, MISC, OLD_TWICE, SUB, Sample, add_bug, add_test
 from typer.testing import CliRunner
 
 from ctm.backtest import Part, Row, backtest, score_repo, summarize
@@ -144,6 +144,13 @@ def test_repo_names_in_a_dataset_are_never_used_as_paths(sample: Sample, name: s
     assert "bad repo name in the dataset" in done.output
 
 
+def test_a_repo_cannot_count_twice(sample: Sample) -> None:
+    args = ["backtest", str(sample.write()), "--repo", "click", "--repo", "click"]
+    done = CliRunner().invoke(app, args)
+    assert done.exit_code == 1
+    assert "listed twice" in done.output
+
+
 def test_the_two_parts_make_up_the_whole(sample: Sample) -> None:
     def old(rows: list[Row]) -> list[Row]:
         return [r for r in rows if r["policy"] not in CANDIDATES]
@@ -157,3 +164,19 @@ def test_candidates_are_scored_on_the_tuning_commits_only(sample: Sample) -> Non
     assert pick(score(sample, "tuning"), policy="affected")
     for part in ("held-out", "all"):
         assert not pick(score(sample, part), policy="affected")
+
+
+def test_orders_from_outside_are_scored_with_the_candidates(sample: Sample) -> None:
+    dataset = sample.write()
+    best = {s: {"ranker": [SUB, ADD, MISC, OLD_TWICE]} for s in sample.shas[2:3]}
+    rows = score_repo(dataset, sample.cfg, sample.clone, "held-out", best)
+    [found] = pick(rows, policy="ranker", clock="test", split="all")
+    assert (found["sha"], found["first"]) == (sample.shas[2], 0.5)
+    assert len(pick(rows, policy="affected", clock="test", split="all")) == 3
+
+
+def test_models_without_a_feature_group_are_not_compared() -> None:
+    rows = [row("a", i, p, 0.5) for p in ("ranker", "ranker without time") for i in range(4)]
+    found = summarize(rows)
+    assert {s["policy"] for s in found["scores"]} == {"ranker", "ranker without time"}
+    assert found["differences"] == []
