@@ -69,7 +69,7 @@ The design also lists the history of real CI failures. The dataset has none, so 
 | 4 | Features | `src/ctm/features.py` | worked out by hand on a small example |
 | 5 | Leak guards for the features and for the training data | `tests/test_leaks.py` | features for commit k are the same from a dataset cut off after k; each guard fails when its leak is planted |
 | 6 | Training: leave one repo out, and walk-forward | `src/ctm/ranker.py` | same seed, same model; no commit of the tested repo in its training data; a planted pattern is learned, noise is not |
-| 7 | Tuning, then freeze the four sets of settings in one file | `config/ranker.yaml` | the file is committed before task 8 runs |
+| 7 | Tuning, then freeze the four sets of settings in one file | `config/ranker.json` | the file is committed before task 8 runs |
 | 8 | One scoring run on the last 70% | `docs/eval-data/` | a second run gives the same file |
 | 9 | `docs/eval.md` v2: results, decision, corrected "left to gain", and a table with one feature group left out at a time | `docs/eval.md`, README | tables match the data, as in Phase 4 |
 
@@ -100,3 +100,27 @@ Tasks 1 to 5, 2026-12-27.
 
 - **`imports it at all` is not a feature of its own.** A test without a way to a changed file has no number of steps, and LightGBM treats a missing value as its own case.
 - **Leak guards for the training data** come with the training code, in task 6.
+
+Tasks 6 and 7, 2026-12-27, before any scoring on the last 70%.
+
+| Check | Result |
+|---|---|
+| Training | Same data, same model. A planted pattern is learned, scrambled answers are not |
+| What a model may learn from | Scrambling the answers of the tested repo, of later commits (walk-forward) or of the last 70% (tuning) changes nothing; scrambling allowed answers does |
+| Settings | 16 combinations, written in `src/ctm/ranker.py` before the first was tried. A second run gives the same file |
+| Security review | No serious finding. Settings from outside the grid and a repo listed twice are now refused |
+| Test suite | 310 passed, 1 skipped, 0 failed; 98% coverage |
+
+The settings file is JSON, not YAML as first planned: Python reads it without another dependency.
+
+What tuning showed, as catch rate at 20% of test time. Each row is the mean of the three repos the settings were picked on, so the rows overlap:
+
+| Settings for | `coverage` | `affected` | Ranker, best of 16 |
+|---|---|---|---|
+| click | 94.0 | 94.9 | 94.7 |
+| marshmallow | 94.5 | 95.9 | 95.4 |
+| more-itertools | 94.1 | 94.2 | 93.3 |
+| networkx | 92.7 | 93.9 | 92.8 |
+
+- **The ranker is behind the simple rule on all four,** although its number is the best of 16 and so flattering. Here it learned from the first 30% of two repos; in the scoring run it learns from all commits of three.
+- **Nothing was changed because of this.** The features, the grid and the rule for what ships stay as decided above.
