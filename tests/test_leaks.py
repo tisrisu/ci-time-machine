@@ -12,12 +12,13 @@ from dataclasses import replace
 import pytest
 from sample_history import ADD, CORE, MISC, SUB, UTIL, Rows, Sample, add_bug, add_coverage
 
+from ctm.features import features
 from ctm.history import diff_many, git
-from ctm.policies import ORACLE, POLICIES, coverage_oracle
+from ctm.policies import CANDIDATES, ORACLE, POLICIES, coverage_oracle
 from ctm.replay import Catch, Step, _Tables, replay  # pyright: ignore[reportPrivateUsage]
 
 Replayer = Callable[[Sample], list[Step]]
-Orders = dict[str, dict[str, list[str]]]  # sha -> policy -> tests
+Orders = dict[str, dict[str, object]]  # sha -> policy -> tests, and the features
 
 
 def honest(sample: Sample) -> list[Step]:
@@ -27,7 +28,10 @@ def honest(sample: Sample) -> list[Step]:
 
 def orders(steps: list[Step]) -> Orders:
     return {
-        s.change.sha: {name: policy(s.past, s.change) for name, policy in POLICIES.items()}
+        s.change.sha: {
+            **{name: policy(s.past, s.change) for name, policy in (POLICIES | CANDIDATES).items()},
+            "features": repr(features(s.past, s.change)),  # as text, since nan != nan
+        }
         for s in steps
     }
 
@@ -61,6 +65,15 @@ def guard_future(sample: Sample, run: Replayer) -> None:
         found = orders(run(noisy))
         for sha in sample.shas[1 : k + 1]:
             assert found[sha] == clean[sha]
+
+
+def guard_cut_off(sample: Sample, run: Replayer) -> None:
+    """A dataset that ends at a commit gives the same order for that commit."""
+    clean = orders(run(sample))
+    for k in range(1, len(sample.shas)):
+        cut = sample.copy(sample.folder)
+        cut.shas, cut.rows = cut.shas[: k + 1], cut.rows[: k + 1]
+        assert orders(run(cut))[sample.shas[k]] == clean[sample.shas[k]]
 
 
 def guard_own_results(sample: Sample, run: Replayer) -> None:
@@ -144,6 +157,7 @@ def leak_by_date(sample: Sample) -> list[Step]:
 
 GUARDS = [
     (guard_future, leak_future_catches),
+    (guard_cut_off, leak_future_catches),
     (guard_own_results, leak_own_catches),
     (guard_own_results, leak_own_coverage),
     (guard_own_seconds, leak_own_seconds),

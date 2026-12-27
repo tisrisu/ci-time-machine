@@ -5,7 +5,7 @@ from sample_history import ADD, CORE, MISC, NEW, OLD_TWICE, SUB, TWICE, UTIL, Sa
 
 from ctm.history import Hunk, diff_many, diff_text
 from ctm.identity import parse_renames, renamed_files
-from ctm.replay import ZERO_SECONDS, Step, remap_lines, replay
+from ctm.replay import ZERO_SECONDS, Step, changed_functions, remap_lines, replay
 
 
 def steps(sample: Sample) -> list[Step]:
@@ -136,3 +136,43 @@ def test_a_commit_hash_from_the_dataset_is_checked(sample: Sample, field: str, b
     sample.rows[2]["commits"][0][field] = bad
     with pytest.raises(ValueError, match="not a commit hash"):
         next(replay(sample.write(), sample.cfg, sample.clone))
+
+
+def test_changed_functions_hold_every_line_of_the_innermost_function() -> None:
+    source = (
+        "import os\n"  # 1
+        "@cache\n"  # 2
+        "def outer(\n"  # 3
+        "    a,\n"  # 4
+        "):\n"  # 5
+        "    def inner():\n"  # 6
+        "        return 1\n"  # 7
+        "    return inner\n"  # 8
+        "class C:\n"  # 9
+        "    x = 1\n"  # 10
+        "    async def f(self):\n"  # 11
+        "        return 2\n"  # 12
+    )
+    outer = set(range(2, 9))
+    assert changed_functions(source, {7}) == {6, 7}
+    assert changed_functions(source, {8}) == outer
+    assert changed_functions(source, {4}) == outer  # a changed signature
+    assert changed_functions(source, {2}) == outer  # a changed decorator
+    assert changed_functions(source, {7, 12}) == {6, 7, 11, 12}
+    assert changed_functions(source, {1, 10}) == set()  # not in any function
+    assert changed_functions("def broken(:\n", {1}) == set()
+
+
+def test_changed_functions_come_from_the_commits_own_tree(sample: Sample) -> None:
+    done = steps(sample)
+    assert done[0].change.functions() == {CORE: {8, 9}}
+    # The third commit put two lines on top, and changed those as well.
+    assert done[1].change.functions() == {CORE: {10, 11}}
+
+
+def test_new_lines_are_counted(sample: Sample) -> None:
+    assert [s.change.new_lines for s in steps(sample)][:2] == [0, 2]
+
+
+def test_the_first_three_tenths_are_for_tuning(sample: Sample) -> None:
+    assert [s.tuning for s in steps(sample)] == [True, False, False, False]
