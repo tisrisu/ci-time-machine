@@ -30,17 +30,22 @@ def parse_hunks(diff: str) -> dict[str, list[Hunk]]:
     """Hunks of each changed .py file, keyed by its path after the change (`git diff -U0`)."""
     result: dict[str, list[Hunk]] = {}
     path: str | None = None
-    for line in diff.splitlines():
-        if line.startswith("+++ "):
+    body = 0  # lines of the current hunk still to come; their text may look like a header
+    for line in diff.split("\n"):
+        if body and not line.startswith("\\"):  # "\\ No newline at end of file" is not counted
+            body -= 1
+        elif line.startswith("+++ "):
             path = line[6:] if line.startswith("+++ b/") else None
             if path is not None and not path.endswith(".py"):
                 path = None
-        elif path is not None and (m := _HUNK.match(line)):
+        elif m := _HUNK.match(line):
             old_start, old_count, new_start, new_count = (
                 int(g) if g is not None else 1 for g in m.groups()
             )
             hunk = Hunk(old_start, old_count, new_start, new_count)
-            result.setdefault(path, []).append(hunk)
+            body = old_count + new_count
+            if path is not None:
+                result.setdefault(path, []).append(hunk)
     return result
 
 
@@ -67,11 +72,8 @@ def diff_text(repo: Path, commit: str, parent: str, source_dirs: tuple[str, ...]
         ["git", "diff", "-U0", "--no-color", "--no-ext-diff", parent, commit, "--", *source_dirs],
         cwd=repo,
         capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
         check=True,
-    ).stdout
+    ).stdout.decode("utf-8", "replace")  # as text, a lone \r would become a line end
 
 
 def check_hash(text: str) -> str:
@@ -115,13 +117,10 @@ def diff_many(
                 *paths,
             ],
             cwd=repo,
-            input="".join(f"{sha} {base}\n" for sha, base in batch.items()),
+            input="".join(f"{sha} {base}\n" for sha, base in batch.items()).encode(),
             capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             check=True,
-        ).stdout
+        ).stdout.decode("utf-8", "replace")
         # Every line of a diff has a prefix, so a bare hash can only be a heading.
         _, *parts = re.split(r"^([0-9a-f]{40})\n", text, flags=re.MULTILINE)
         found = dict(zip(parts[::2], parts[1::2], strict=True))

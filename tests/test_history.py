@@ -7,9 +7,12 @@ from ctm.history import (
     GitError,
     Hunk,
     changed_lines,
+    diff_many,
+    diff_text,
     first_parent_commits,
     line_kinds,
     parse_diff,
+    parse_hunks,
     sample_evenly,
     worktree,
 )
@@ -141,3 +144,22 @@ def test_first_parent_commits_and_worktree(tmp_path: Path) -> None:
 def test_git_error_carries_stderr(tmp_path: Path) -> None:
     with pytest.raises(GitError, match="not a git repository"):
         ctm_git(tmp_path, "rev-parse", "HEAD")
+
+
+def test_changed_text_that_looks_like_a_diff_is_not_one(tmp_path: Path) -> None:
+    def git(*args: str) -> str:
+        who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.autocrlf=false"]
+        cmd = ["git", *who, *args]
+        return subprocess.run(cmd, cwd=tmp_path, check=True, capture_output=True, text=True).stdout
+
+    file = tmp_path / "a.py"
+    git("init", "-q")
+    shas: list[str] = []
+    for top, end in (("x = 1", "y = 1"), ("++ b/no.py\n\f@@ -0,0 +1,900 @@\rz", "y = 2")):
+        file.write_bytes(f"{top}\n\n\n{end}".encode())
+        git("add", "-A")
+        git("commit", "-qm", "c")
+        shas.append(git("rev-parse", "HEAD").strip())
+    want = {"a.py": [Hunk(1, 1, 1, 2), Hunk(4, 1, 5, 1)]}
+    assert parse_hunks(diff_text(tmp_path, shas[1], shas[0], ())) == want
+    assert parse_hunks(diff_many(tmp_path, [(shas[0], shas[1])], ("-p", "-U0"))[0]) == want
