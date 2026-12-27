@@ -8,7 +8,7 @@ from typing import Annotated
 import typer
 
 from ctm import __version__
-from ctm.backtest import backtest, main_table
+from ctm.backtest import Part, backtest, main_table
 from ctm.build import ShardError, build_shards, merge_repos
 from ctm.build import build as build_dataset
 from ctm.config import load_config
@@ -179,6 +179,9 @@ def backtest_command(
     ] = None,
     out: Annotated[Path, typer.Option(help="Folder for the results.")] = Path("data/backtest"),
     work: Annotated[Path, typer.Option(help="Clones.")] = Path(".work"),
+    part: Annotated[
+        Part, typer.Option(help="The first 30% of each repo's commits, the rest, or all.")
+    ] = "all",
 ) -> None:
     """Replay every test ordering through a dataset's history and score it."""
     names = repo or sorted(json.loads((folder / "manifest.json").read_text("utf-8"))["repos"])
@@ -189,7 +192,7 @@ def backtest_command(
     configs = [load_config(name) for name in names]
     clones = [(c, ensure_clone(c.url, work.resolve() / "clones" / c.name)) for c in configs]
     try:
-        results = backtest(folder, clones, out)
+        results = backtest(folder, clones, out, part)
     except ValueError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from exc

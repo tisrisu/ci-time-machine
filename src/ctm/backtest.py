@@ -11,17 +11,25 @@ import itertools
 import json
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 
 from ctm.config import RepoConfig
 from ctm.metrics import BLOCK, BUDGETS, commit_metrics, first_catches, interval, resampled_means
-from ctm.policies import ORACLE, POLICIES, coverage_oracle
+from ctm.policies import (
+    CANDIDATES,
+    ORACLE,
+    PERFECT,
+    POLICIES,
+    answers_known,
+    coverage_oracle,
+)
 from ctm.replay import Bug, replay
 
 Row = dict[str, Any]
+Part = Literal["all", "tuning", "held-out"]
 
 CLOCKS = ("test", "full")
 SPLITS: dict[str, Callable[[Bug], bool]] = {
@@ -39,13 +47,17 @@ BLOCKS = (10, BLOCK, 40)
 OVERALL = "overall"
 
 
-def score_repo(dataset: Path, cfg: RepoConfig, clone: Path) -> list[Row]:
+def score_repo(dataset: Path, cfg: RepoConfig, clone: Path, part: Part = "all") -> list[Row]:
     """One row per commit, policy, clock and split."""
+    policies = POLICIES | CANDIDATES if part == "tuning" else POLICIES
     rows: list[Row] = []
     for step in replay(dataset, cfg, clone):
+        if part != "all" and step.tuning != (part == "tuning"):
+            continue
         truth = step.truth
-        orders = {name: policy(step.past, step.change) for name, policy in POLICIES.items()}
+        orders = {name: policy(step.past, step.change) for name, policy in policies.items()}
         orders[ORACLE] = coverage_oracle(step.past, step.change, truth.coverage)
+        orders[PERFECT] = answers_known(truth)
         total = sum(truth.seconds.values())
         for policy, order in orders.items():
             catches = first_catches(order, truth.seconds, truth.bugs)
@@ -86,7 +98,11 @@ def summarize(rows: Sequence[Row]) -> dict[str, list[Row]]:
         groups.setdefault((r["split"], r["clock"], r["policy"], r["repo"]), []).append(r)
     repos = sorted({r["repo"] for r in rows})
     policies = list(
-        dict.fromkeys(p for p in [*POLICIES, ORACLE] if any(r["policy"] == p for r in rows))
+        dict.fromkeys(
+            p
+            for p in [*POLICIES, *CANDIDATES, ORACLE, PERFECT]
+            if any(r["policy"] == p for r in rows)
+        )
     )
     policies += sorted({r["policy"] for r in rows} - set(policies))
 
@@ -172,12 +188,14 @@ def _rounded(value: Any) -> Any:
     return value
 
 
-def backtest(dataset: Path, repos: Sequence[tuple[RepoConfig, Path]], out: Path) -> dict[str, Any]:
+def backtest(
+    dataset: Path, repos: Sequence[tuple[RepoConfig, Path]], out: Path, part: Part = "all"
+) -> dict[str, Any]:
     """Score all policies; write `results.json` and the per-commit `scores.parquet`."""
     rows: list[Row] = []
     counts: dict[str, dict[str, int]] = {}
     for cfg, clone in repos:
-        own = score_repo(dataset, cfg, clone)
+        own = score_repo(dataset, cfg, clone, part)
         if not own:
             raise ValueError(f"{cfg.name}: no caught bugs in the dataset")
         whole = [r for r in own if (r["policy"], r["clock"], r["split"]) == ("all", "test", "all")]
@@ -186,6 +204,7 @@ def backtest(dataset: Path, repos: Sequence[tuple[RepoConfig, Path]], out: Path)
     manifest = json.loads((dataset / "manifest.json").read_text(encoding="utf-8"))
     results: dict[str, Any] = {
         "dataset": {k: manifest.get(k) for k in ("label_version", "sha256")},
+        "part": part,
         "repos": counts,
         **_rounded(summarize(rows)),
     }

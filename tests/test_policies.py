@@ -3,8 +3,11 @@ from collections.abc import Mapping
 import pytest
 
 from ctm.policies import (
+    CANDIDATES,
     HALF_LIFE,
     POLICIES,
+    affected,
+    answers_known,
     coverage,
     coverage_oracle,
     fastest_first,
@@ -14,7 +17,7 @@ from ctm.policies import (
     random_order,
     suite_order,
 )
-from ctm.replay import Catch, Change, Lines, Past
+from ctm.replay import Bug, Catch, Change, Lines, Past, Truth
 
 A, B, C, D = "tests.test_a::t", "tests.test_b::t", "tests.test_c::t", "tests.test_d::t"
 CORE = "src/pkg/core.py"
@@ -33,8 +36,12 @@ def change(
     lines: dict[str, set[int]] | None = None,
     imports: dict[str, int] | None = None,
     position: int = 100,
+    functions: dict[str, set[int]] | None = None,
 ) -> Change:
-    return Change("sha", position, tests, lines or {CORE: {5, 6}}, lambda: imports or {})
+    changed = lines or {CORE: {5, 6}}
+    return Change(
+        "sha", position, tests, changed, 0, lambda: imports or {}, lambda: functions or {}
+    )
 
 
 def test_suite_order_keeps_the_order() -> None:
@@ -127,7 +134,7 @@ def test_name_match_ignores_parameters() -> None:
 
 def test_new_tests_come_first_except_for_the_two_plain_orders() -> None:
     known = past({A: 1.0, B: 1.0, C: 1.0}, coverage={C: {CORE: {5}}})  # D is new
-    for name, policy in POLICIES.items():
+    for name, policy in {**POLICIES, **CANDIDATES}.items():
         order = policy(known, change())
         assert sorted(order) == [A, B, C, D], name
         assert (order[0] == D) == (name not in ("all", "random")), name
@@ -148,3 +155,30 @@ def test_policy_names() -> None:
         "history",
         "coverage",
     ]
+
+
+def test_affected_goes_from_lines_to_functions_to_files_to_the_rest() -> None:
+    e = "tests.test_e::t"
+    ran = {A: {CORE: {90, 91}}, B: {CORE: {8}}, C: {CORE: {5}}}
+    known = past({A: 0.1, B: 0.1, C: 9.0, D: 2.0, e: 1.0}, coverage=ran)
+    order = affected(known, change((A, B, C, D, e), functions={CORE: {4, 5, 6, 7, 8}}))
+    assert order == [C, B, A, e, D]
+
+
+def test_affected_counts_lines_per_second_within_a_step() -> None:
+    ran = {A: {CORE: {5, 6}}, B: {CORE: {5}}, C: {CORE: {5}}, D: {CORE: {6}}}
+    known = past({A: 4.0, B: 1.0, C: 0.5, D: 1.0}, coverage=ran)
+    assert affected(known, change()) == [C, B, D, A]
+
+
+def test_affected_is_not_in_the_normal_backtest_yet() -> None:
+    # Its results on the later commits must stay unseen until the ranker is tuned.
+    assert list(CANDIDATES) == ["affected"]
+    assert not CANDIDATES.keys() & POLICIES.keys()
+
+
+def test_answers_known_catches_most_per_second_first() -> None:
+    bugs = tuple(Bug("new", CORE, frozenset(c)) for c in ({A, B}, {A, C}, {D}))
+    truth = Truth({A: 1.0, B: 0.4, C: 0.6, D: 2.0}, 0.0, bugs, {})
+    # B: 2.5 bugs a second, then only {A, C} and {D} are left: C 1.7, A 1.0, D 0.5.
+    assert answers_known(truth) == [B, C, D, A]

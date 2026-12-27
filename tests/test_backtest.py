@@ -6,13 +6,13 @@ import pytest
 from sample_history import CORE, Sample, add_bug, add_test
 from typer.testing import CliRunner
 
-from ctm.backtest import Row, backtest, score_repo, summarize
+from ctm.backtest import Part, Row, backtest, score_repo, summarize
 from ctm.cli import app
-from ctm.policies import ORACLE, POLICIES
+from ctm.policies import CANDIDATES, ORACLE, PERFECT, POLICIES
 
 
-def score(sample: Sample) -> list[Row]:
-    return score_repo(sample.write(), sample.cfg, sample.clone)
+def score(sample: Sample, part: Part = "all") -> list[Row]:
+    return score_repo(sample.write(part), sample.cfg, sample.clone, part)
 
 
 def pick(rows: list[Row], **want: object) -> list[Row]:
@@ -38,11 +38,11 @@ def test_every_policy_and_clock_is_scored_on_the_same_commits(sample: Sample) ->
     rows = pick(score(sample), split="all")
     commits = {
         (p, c): [r["sha"] for r in pick(rows, policy=p, clock=c)]
-        for p in [*POLICIES, ORACLE]
+        for p in [*POLICIES, ORACLE, PERFECT]
         for c in ("test", "full")
     }
     assert all(shas == sample.shas[1:] for shas in commits.values())
-    assert len(rows) == 8 * 2 * 4
+    assert len(rows) == 9 * 2 * 4
 
 
 def test_splits_by_line_kind_and_difficulty(sample: Sample) -> None:
@@ -118,11 +118,12 @@ def test_backtest_command(sample: Sample, tmp_path: Path) -> None:
     cfg = tmp_path / "pkg.toml"
     cfg.write_text(f'name = "pkg"\nurl = "{sample.clone.as_posix()}"\n')
     args = ["backtest", str(sample.write()), "--repo", str(cfg)]
-    args += ["--out", str(tmp_path / "out"), "--work", str(tmp_path / "work")]
+    args += ["--out", str(tmp_path / "out"), "--work", str(tmp_path / "work"), "--part", "tuning"]
     done = CliRunner().invoke(app, args)
     assert done.exit_code == 0, done.output
-    assert "| coverage |" in done.output
-    assert (tmp_path / "out" / "results.json").exists()
+    assert "| affected |" in done.output
+    results = json.loads((tmp_path / "out" / "results.json").read_bytes())
+    assert (results["part"], results["repos"]) == ("tuning", {"pkg": {"commits": 1, "bugs": 1}})
 
 
 def test_backtest_command_says_which_repo_is_missing(sample: Sample, tmp_path: Path) -> None:
@@ -141,3 +142,18 @@ def test_repo_names_in_a_dataset_are_never_used_as_paths(sample: Sample, name: s
     done = CliRunner().invoke(app, ["backtest", str(dataset)])
     assert done.exit_code == 1
     assert "bad repo name in the dataset" in done.output
+
+
+def test_the_two_parts_make_up_the_whole(sample: Sample) -> None:
+    def old(rows: list[Row]) -> list[Row]:
+        return [r for r in rows if r["policy"] not in CANDIDATES]
+
+    tuning, held_out = score(sample, "tuning"), score(sample, "held-out")
+    assert {r["sha"] for r in tuning} == {sample.shas[1]}
+    assert old(tuning) + held_out == score(sample)
+
+
+def test_candidates_are_scored_on_the_tuning_commits_only(sample: Sample) -> None:
+    assert pick(score(sample, "tuning"), policy="affected")
+    for part in ("held-out", "all"):
+        assert not pick(score(sample, part), policy="affected")

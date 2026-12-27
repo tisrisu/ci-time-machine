@@ -5,6 +5,7 @@ CI system sees when the commit arrives: the diff, the source tree and the list o
 Policies get these two. `Truth` holds the commit's own results and is only for scoring.
 """
 
+import ast
 import functools
 import itertools
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -19,11 +20,13 @@ from ctm.config import RepoConfig
 from ctm.coverage import IMPORT, from_ranges, is_test_path
 from ctm.history import Hunk, check_hash, diff_many, parse_hunks
 from ctm.identity import module_name, parse_renames, remap_ids
-from ctm.imports import ImportReader, distances, import_edges
+from ctm.imports import ImportReader, distances, import_edges, parse, read_files
 
 # pytest reports milliseconds, and half or more of the tests are recorded as 0. That is not
 # free: count the middle of what is rounded to 0.
 ZERO_SECONDS = 0.00025
+
+TUNING_SHARE = 0.3  # of the scored commits of each repo
 
 Lines = dict[str, dict[str, set[int]]]  # test id -> file -> lines
 
@@ -80,7 +83,9 @@ class Change:
     position: int
     tests: tuple[str, ...]  # sorted by id, which is close to pytest's file order
     lines: Mapping[str, set[int]]  # changed source file -> lines added or rewritten
+    new_lines: int  # how many of those did not replace an old line
     import_distances: Callable[[], dict[str, int]]  # test module -> import steps to the change
+    functions: Callable[[], dict[str, set[int]]]  # changed file -> lines of its changed functions
 
 
 @dataclass(frozen=True)
@@ -103,6 +108,7 @@ class Step:
     past: Past
     change: Change
     truth: Truth
+    tuning: bool  # one of the first commits, which settings may be picked on
 
 
 @dataclass(frozen=True)
@@ -120,6 +126,22 @@ class _Diff:
         """{changed file: its name before the change}."""
         before = {new: old for old, new in self.renames.items()}
         return {f: before.get(f, f) for f in self.lines}
+
+
+def changed_functions(source: str, lines: Iterable[int]) -> set[int]:
+    """All lines of the innermost functions, decorators included, that hold one of `lines`."""
+    spans = [
+        (min([n.lineno, *(d.lineno for d in n.decorator_list)]), n.end_lineno or n.lineno)
+        for n in ast.walk(parse(source))
+        if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)
+    ]
+    out: set[int] = set()
+    for line in lines:
+        # Functions around one line are nested, so the innermost is the last to start.
+        if around := [span for span in spans if span[0] <= line <= span[1]]:
+            first, last = max(around)
+            out.update(range(first, last + 1))
+    return out
 
 
 def _rename_catch(catch: Catch, renames: Mapping[str, str]) -> Catch:
@@ -264,6 +286,11 @@ def replay(dataset: Path, cfg: RepoConfig, clone: Path) -> Iterator[Step]:
         found = distances(import_edges(reader.at(sha), cfg.import_root), files)
         return {module_name(f): d for f, d in found.items() if is_test_path(f)}
 
+    def functions(sha: str, lines: Mapping[str, set[int]]) -> dict[str, set[int]]:
+        texts = read_files(clone, [f"{sha}:{file}" for file in lines])
+        return {f: changed_functions(text, lines[f]) for f, text in zip(lines, texts, strict=True)}
+
+    tuning = set([sha for sha in shas if sha in bugs][: int(len(scored) * TUNING_SHARE)])
     seconds: dict[str, float] = {}
     catches: list[Catch] = []
     rows = tables.tests()
@@ -289,9 +316,11 @@ def replay(dataset: Path, cfg: RepoConfig, clone: Path) -> Iterator[Step]:
                 position,
                 tuple(offered),
                 lines,
+                sum(k == "new" for f in lines for h in diff.hunks[f] for k in h.kinds().values()),
                 functools.partial(import_distances, sha, tuple(lines)),
+                functools.partial(functions, sha, lines),
             )
             own = _own_coverage(tables.coverage(sha), lines)
-            yield Step(past, change, Truth(offered, overhead, bugs[sha], own))
+            yield Step(past, change, Truth(offered, overhead, bugs[sha], own), sha in tuning)
             catches += _catches(position, bugs[sha])
         seconds = {t: s for t, s, _ in tests}

@@ -9,7 +9,7 @@ import functools
 import os
 import subprocess
 import warnings
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -19,14 +19,19 @@ from ctm.identity import module_name
 RawImport = tuple[int, str, tuple[str, ...]]  # dots in front, module, names after `import`
 
 
-def raw_imports(source: str) -> tuple[RawImport, ...]:
-    """The import statements of a file; none if it does not parse."""
+def parse(source: str) -> ast.Module:
+    """The syntax tree of a file; an empty one if it does not parse."""
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")  # old code has invalid escapes and the like
-            tree = ast.parse(source)
+            return ast.parse(source)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
-        return ()
+        return ast.Module([], [])
+
+
+def raw_imports(source: str) -> tuple[RawImport, ...]:
+    """The import statements of a file."""
+    tree = parse(source)
     found: set[RawImport] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -91,6 +96,20 @@ def _git_input(clone: Path, lines: Iterable[str], *args: str, lazy: bool = True)
     ).stdout
 
 
+def read_files(clone: Path, names: Sequence[str]) -> Iterator[str]:
+    """The contents behind git object names such as an id or `<commit>:<path>`."""
+    data = _git_input(clone, names, "cat-file", "--batch")
+    start = 0
+    for name in names:
+        end = data.index(b"\n", start)
+        header = data[start:end].split()
+        if header[-1] == b"missing":
+            raise GitError(f"no contents for {name} in {clone}")
+        size = int(header[2])
+        yield data[end + 1 : end + 1 + size].decode("utf-8", "replace")
+        start = end + 1 + size + 1
+
+
 class ImportReader:
     """Imports of every Python file at a commit. Each version of a file is parsed once."""
 
@@ -130,14 +149,5 @@ class ImportReader:
     def _parse(self, blobs: Sequence[str]) -> None:
         if not blobs:
             return
-        data = _git_input(self.clone, blobs, "cat-file", "--batch")
-        start = 0
-        for blob in blobs:
-            end = data.index(b"\n", start)
-            header = data[start:end].split()
-            if header[-1] == b"missing":
-                raise GitError(f"no contents for {blob} in {self.clone}")
-            size = int(header[2])
-            text = data[end + 1 : end + 1 + size].decode("utf-8", "replace")
+        for blob, text in zip(blobs, read_files(self.clone, blobs), strict=True):
             self.parsed[blob] = raw_imports(text)
-            start = end + 1 + size + 1

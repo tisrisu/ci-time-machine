@@ -22,7 +22,9 @@ PAST = Past(
     coverage={A: {"src/m.py": {1, 2}}, B: {"src/m.py": {9}}, C: {"src/other.py": {1}}},
     catches=(),
 )
-CHANGE = Change("f" * 40, 7, (A, B, C, NEW), {"src/m.py": {2}}, dict[str, int])
+CHANGE = Change(
+    "f" * 40, 7, (A, B, C, NEW), {"src/m.py": {2}}, 0, dict[str, int], dict[str, set[int]]
+)
 TRUTH = Truth(
     seconds={A: 1.0, B: 1.0, C: 2.0, NEW: 4.0},
     overhead=1.0,
@@ -53,7 +55,7 @@ def test_compare_by_hand() -> None:
 
 
 def test_two_empty_choices_agree() -> None:
-    change = Change("f" * 40, 7, (B, C), {}, dict[str, int])
+    change = Change("f" * 40, 7, (B, C), {}, 0, dict[str, int], dict[str, set[int]])
     truth = Truth({B: 1.0, C: 2.0}, 1.0, (Bug("new", "x.py", frozenset({B})),), {})
     row = compare(set(), PAST, change, truth, set())
     assert row["jaccard"] == 1.0
@@ -88,7 +90,7 @@ def test_a_recording_must_hold_nearly_all_known_tests() -> None:
 
 def test_tests_that_this_machine_skips_do_not_count() -> None:
     # The dataset was built on Linux; some of its tests never run on Windows.
-    step = runnable(Step(PAST, CHANGE, TRUTH), {A})
+    step = runnable(Step(PAST, CHANGE, TRUTH, tuning=True), {A})
     assert step.change.tests == (B, C, NEW)
     assert set(step.truth.seconds) == {B, C, NEW}
     assert [bug.catchers for bug in step.truth.bugs] == [{B}, {B}, {NEW}]
@@ -98,7 +100,7 @@ def test_tests_that_this_machine_skips_do_not_count() -> None:
 
 
 def test_skipped_tests_are_not_part_of_a_choice() -> None:
-    step = runnable(Step(PAST, CHANGE, TRUTH), {A})
+    step = runnable(Step(PAST, CHANGE, TRUTH, tuning=True), {A})
     row = compare({A, B}, step.past, step.change, step.truth, set())
     assert (row["tests"], row["testmon"], row["coverage"]) == (3, 1, 1)
     assert row["testmon_time"] == pytest.approx(1 / 7)
