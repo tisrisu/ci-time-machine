@@ -12,7 +12,8 @@ from ctm.sandbox import IMAGE, in_container
 
 
 def words(tmp_path: Path) -> list[str]:
-    wrap = in_container(tmp_path, tmp_path / "venv", Path("/pythons"), {"PYTHONPATH": "/x"}, 30)
+    tree, venv = tmp_path / "tree", tmp_path / "venv"
+    wrap = in_container(tmp_path, tree, venv, Path("/pythons"), {"PYTHONPATH": "/x"}, 30)
     return wrap(["python", "-m", "pytest"])
 
 
@@ -38,6 +39,12 @@ def test_only_the_work_folder_can_be_written(tmp_path: Path) -> None:
     mounts = [cmd[i + 1] for i, word in enumerate(cmd) if word == "--volume"]
     assert [m for m in mounts if not m.endswith(":ro")] == [f"{tmp_path}:{tmp_path}"]
     assert f"{tmp_path / 'venv'}:{tmp_path / 'venv'}:ro" in mounts
+
+
+def test_it_starts_in_the_work_tree(tmp_path: Path) -> None:
+    # The test folders are given relative to it: one folder up, pytest finds no tests.
+    cmd = words(tmp_path)
+    assert cmd[cmd.index("--workdir") + 1] == str(tmp_path / "tree")
 
 
 def test_only_named_variables_get_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

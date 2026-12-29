@@ -15,12 +15,13 @@ Wrap = Callable[[Sequence[str]], list[str]]
 
 
 def in_container(
-    slot: Path, venv: Path, pythons: Path, env: Mapping[str, str], timeout: int
+    slot: Path, tree: Path, venv: Path, pythons: Path, env: Mapping[str, str], timeout: int
 ) -> Wrap:
     """Turns a command into one that runs it in a new container.
 
-    `slot` holds the work tree and the test report and can be written. `venv` and `pythons`,
-    the folder with uv's interpreters, can only be read. Paths are the same as outside.
+    `slot` holds the work tree and the test report and can be written; the command starts in
+    `tree`. `venv` and `pythons`, the folder with uv's interpreters, can only be read. Paths are
+    the same as outside.
     """
     uid, gid = (os.getuid(), os.getgid()) if os.name == "posix" else (1000, 1000)
     options = ["--rm", "--init", "--network", "none", "--read-only", "--tmpfs", "/tmp:exec"]
@@ -34,6 +35,6 @@ def in_container(
     limit = ["timeout", "--signal=KILL", str(timeout)]
 
     def wrap(cmd: Sequence[str]) -> list[str]:
-        return ["docker", "run", *options, "--workdir", str(slot), IMAGE, *limit, *cmd]
+        return ["docker", "run", *options, "--workdir", str(tree), IMAGE, *limit, *cmd]
 
     return wrap

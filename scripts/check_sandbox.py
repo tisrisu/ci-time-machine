@@ -40,7 +40,7 @@ def main(repo: str, sha: str) -> int:
     known = {**cfg.env, "PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1"}
     if env.pythonpath is not None:
         known["PYTHONPATH"] = str(tree / env.pythonpath)
-    wrap = in_container(slot, slot / "venv", pythons, known, cfg.timeout)
+    wrap = in_container(slot, tree, slot / "venv", pythons, known, cfg.timeout)
 
     exe = str(env.python_exe)
     works = subprocess.run(wrap([exe, "-c", "print('python works')"]), text=True).returncode == 0
@@ -57,7 +57,7 @@ def main(repo: str, sha: str) -> int:
     inside = run_suite(env.python_exe, slower, tree, junit, env.pythonpath, wrap=wrap)
     print(describe("outside", outside))
     print(describe("inside", inside))
-    if inside.status != "ok":
+    if not inside.count("passed"):
         print(inside.output_tail)
     before = {t: r.outcome for t, r in outside.results.items()}
     after = {t: r.outcome for t, r in inside.results.items()}
