@@ -7,7 +7,7 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -149,9 +149,11 @@ def run_suite(
     pythonpath: str | None = None,
     extra_args: Sequence[str] = (),
     env: Mapping[str, str] | None = None,
+    wrap: Callable[[Sequence[str]], list[str]] = list,
 ) -> SuiteRun:
+    """`wrap` can put the command inside another one, such as a container."""
     junit.unlink(missing_ok=True)
-    cmd = pytest_command(python, cfg, workdir, junit) + list(extra_args)
+    cmd = wrap(pytest_command(python, cfg, workdir, junit) + list(extra_args))
     t0 = time.perf_counter()
     try:
         proc = run_tree(

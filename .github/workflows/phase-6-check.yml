@@ -1,0 +1,99 @@
+# Feasibility check for phase 6, see docs/plan/phase-6.md, task 1. To be removed with task 5.
+name: phase-6-check
+
+on:
+  push:
+    branches: [phase-6-tests]
+    paths:
+      - .github/workflows/phase-6-check.yml
+      - scripts/check_sandbox.py
+      - scripts/try_model.py
+      - src/ctm/sandbox.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase-6-check
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash # with pipefail
+
+jobs:
+  sandbox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: # the oldest and the newest commit with an uncaught bug
+        include:
+          - { repo: click, sha: 988c683963b14ced1b32a8cda9f9b466c32d9df1 }
+          - { repo: click, sha: 4f776f287abe8ccccad8085ecfd8e1dbf33466f0 }
+          - { repo: marshmallow, sha: 03f56a4f0fae9e650028227be265b5786b0575a9 }
+          - { repo: marshmallow, sha: 434abf5f63869fa34170fbb785c277dbd12998db }
+          - { repo: more-itertools, sha: c38bdf331e7a8ed59d2172cd7447c95e3b87abc2 }
+          - { repo: more-itertools, sha: bb951d417bccb5e97f3b6438b485a54acef4caa6 }
+          - { repo: networkx, sha: a52487a5f5589e80b3f287a42b59b312df4561dc }
+          - { repo: networkx, sha: 576e37e49254234dd1b088cdc100e39de0b5707e }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+          version: "0.9.24"
+      - run: uv sync --locked --no-dev
+      - env:
+          REPO: ${{ matrix.repo }}
+          SHA: ${{ matrix.sha }}
+        run: uv run --no-sync python scripts/check_sandbox.py "$REPO" "$SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: 4B
+            url: https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/8d43d974efc48399cb58957ad49c8b26bf5a109c/Qwen3.5-4B-Q4_K_M.gguf
+            sha256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+          - name: 9B
+            url: https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q4_K_M.gguf
+            sha256: 03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8
+    name: model ${{ matrix.name }}
+    env:
+      SERVER_URL: https://github.com/ggml-org/llama.cpp/releases/download/b13731/llama-b13731-bin-ubuntu-x64.tar.gz
+      SERVER_SHA256: c5bc6cea4854fb976cfe0c642f18802ed32f66dd6ba33f745b3f731beeb2d1db
+      MODEL_URL: ${{ matrix.url }}
+      MODEL_SHA256: ${{ matrix.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+          version: "0.9.24"
+      - run: uv sync --locked --no-dev
+      - name: Fetch the server and the model
+        run: |
+          mkdir -p "$RUNNER_TEMP/llama"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 --proto '=https' -o server.tar.gz "$SERVER_URL"
+          echo "$SERVER_SHA256  server.tar.gz" | sha256sum --check
+          curl -fsSL --retry 3 --proto '=https' -o model.gguf "$MODEL_URL"
+          echo "$MODEL_SHA256  model.gguf" | sha256sum --check
+          tar -xzf server.tar.gz -C llama
+      - name: Write three tests
+        run: |
+          server=$(find "$RUNNER_TEMP/llama" -name llama-server -type f)
+          LD_LIBRARY_PATH=$(dirname "$server") "$server" --model "$RUNNER_TEMP/model.gguf" \
+            --host 127.0.0.1 --port 8080 --ctx-size 8192 --parallel 1 --reasoning off \
+            > "$RUNNER_TEMP/server.log" 2>&1 &
+          curl -fsS --retry 60 --retry-delay 5 --retry-all-errors http://127.0.0.1:8080/health \
+            || { tail -n 40 "$RUNNER_TEMP/server.log"; exit 1; }
+          uv run --no-sync python scripts/try_model.py http://127.0.0.1:8080/v1 | tee -a "$GITHUB_STEP_SUMMARY"
