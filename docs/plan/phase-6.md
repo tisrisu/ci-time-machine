@@ -1,0 +1,82 @@
+# Phase 6: Write the missing test
+
+A language model gets a planted bug that no test caught, and writes a test that catches it. A program checks the answer: the test must pass on the real code and fail on the bug.
+
+This replaces the goal in [phases.md](phases.md#phase-6-llm-layer). The reasons are at the end.
+
+## Measured before planning (2026-12-27, dataset v2.0)
+
+1,583 planted bugs were caught by no test:
+
+| | click | marshmallow | more-itertools | networkx |
+|---|---|---|---|---|
+| Uncaught bugs | 620 | 77 | 327 | 559 |
+| The line ran, no test noticed | 249 | 55 | 169 | 408 |
+| The line never ran | 304 | 6 | 97 | 134 |
+| Type hints only, or outside any function | 67 | 16 | 61 | 17 |
+| Different functions | 125 | 25 | 66 | 168 |
+| Size of the function, median, in tokens (estimate) | 292 | 174 | 206 | 687 |
+
+- **Not every bug can be caught, and nobody knows how many.** In a random sample of 32, some change nothing a caller could see: a default value in a type-only `@overload`, or the range of random numbers in a primality test that is right either way. Others only change the wording of an error.
+- **On networkx, bugs were only run against the test files that cover them,** and 134 were not run at all, because no test covers the line. Another test may catch some of the 559.
+- **Free limits are tight.** Groq's free plan allows 100 requests, 200,000 tokens a day and 8,000 tokens a minute per model (its rate limit page, 2026-12-27). At about 4,000 tokens per try that is some 50 tries a day.
+
+## Decisions
+
+- **60 bugs to score, 15 from each project, plus 12 others to write the prompt on.** Drawn with a fixed seed, one per function, no function in both groups. Type-only lines and code outside functions are left out before drawing. Each drawn bug is first run against the whole suite; one that is caught after all is replaced by the next in line.
+- **Main number: the share of all 60 for which the hosted model delivers a good test within three tries.** Bugs that nobody could catch stay in, so the number is lower than it could be, but it rests on no guess about which ones those are. It is an average over four projects that count the same, not the share of all uncaught bugs.
+- **A test is good if a program and a person agree.**
+  - The program runs it on real code, bug, real code, bug, each time in a new process. The same test must pass, fail, pass, fail. An error while loading or setting up does not count as a failure, and neither does a timeout.
+  - The owner then reads it, without seeing which model wrote it, and says whether they would merge it. Tests that read the source code instead of using it are turned down. A filter catches the obvious ones first.
+- **The model sees** the function with the bug marked, its class header and `__init__`, the imports of its file, and one existing test as an example of style. After a failed try it sees the shortened pytest output, assertion message included.
+- **Two models:** one hosted one on a free plan, which decides, and one small open one that runs on GitHub's machines without any key.
+- **One control:** the hosted model writes a test for the same function without being told the bug. It gets one try and is compared with the first try of the main run. This shows what naming the bug adds.
+- **No classic test generator is run.** A published study already compared one (Pynguin) with language models on this task, and the models did better.
+- **It may be planned for the Action only if** the main number is clearly above one in four: the lower end of its 95% interval lies above 25%, which takes 22 of 60. Otherwise it stays a reported experiment. The Action would also have to plant bugs in a pull request and run model-written code there, and nobody has planned that yet.
+
+## Safety
+
+- **Code written by a model runs only on GitHub's throwaway machines,** never on the owner's computer.
+- **It runs in a container without network,** with a fresh copy of the source each time and only the few environment variables it needs. Installing needs the network and happens before. A check in the workflow tries to open a connection and must fail.
+- **The key and that code never meet.** One job has the key and only talks to the model. Another runs the tests and has no key. Files passed between them are checked for size and shape.
+- **Only code of these four public projects is sent.** For anyone else's code the feature stays off until they switch it on.
+- **Keys belong to the owner,** as a repository secret, never printed or cached.
+
+## Tasks
+
+| # | Task | Files | Check |
+|---|---|---|---|
+| 1 | Feasibility: one old commit's suite in a container without network; tokens per try and speed of the small model on three practice bugs | workflow | numbers added to this file; if it fails, stop and rethink |
+| 2 | Draw the bugs; run them against the whole suite | `src/ctm/gaps.py`, `ctm gaps` | same seed, same bugs; no function in both groups; type-only lines left out |
+| 3 | Judge a test: pass, fail, pass, fail | `src/ctm/gaps.py`, using `run_suite` | refused: always fails, always passes, random, cannot be loaded, setup error, hangs, reads the source |
+| 4 | Model adapter: hosted, small, off; cache by bug, round, model and prompt; daily budget | `src/ctm/llm.py` | fake servers: timeout, 429, broken answer; no key means no request; stops at the budget and goes on the next day |
+| 5 | Prompt and rounds, tried out on the 12 only | `src/ctm/write_tests.py`, `.github/workflows/write-tests.yml` | whole run with a fake model; an assertion message reaches the next prompt; the job that runs tests has no secret and no network |
+| 6 | Commit the 60 bugs, both model names, the prompt and the rules above | `docs/eval-data/gaps.json` | committed before task 7 runs |
+| 7 | One scoring run per model, plus the control | `docs/eval-data/` | all answers stored; judging them again gives the same result |
+| 8 | Page for the owner to read the tests that worked | `scripts/review_page.py` | works offline, hides the model, every test has an answer |
+| 9 | Results, three examples, limits, decision | `docs/eval.md`, README | tables match the data |
+
+Tasks 1 to 6 are the first pull request, 7 to 9 the second.
+
+## What the owner does
+
+- Make one free key and add it as a repository secret.
+- Start the workflow about once a day. In the worst case the hosted model needs 240 tries, about five days at 50 a day. A run stops at the daily limit, and the next one goes on from there.
+- Read the tests that worked, up to an hour.
+
+## Risks
+
+- **Few may be caught.** Then the report says so.
+- **The models may have seen these projects' tests.** All four are public. Results on private code may be worse.
+- **60 bugs give wide intervals,** about 13 points to each side. Differences between projects will not be clear.
+- **One person reads the tests.** Tests and answers are published, so that others can disagree.
+- **A test can fit the planted bug and nothing else.** Reading them is the only guard.
+- **Hosted models change.** Names, dates and all answers are stored. Asking again may give other answers.
+
+## Why the first plan was dropped
+
+- **Sorting failed CI logs needs no LLM.** Of 11 real test failures in a sample of failed jobs from ten projects, pytest's summary line finds 9 and the name of the failing step the other two. Only Phase 9 needs the sorting, and it runs the tests again anyway.
+- **`flaky` cannot be read from one log.** In 90 re-runs that later passed, 12 had a failed job in the first attempt.
+- **Explaining a ranking needs no LLM.** After Phase 5 the reason is always how many changed lines a test ran, and a template says that without mistakes.
+
+The idea of tests written for uncaught bugs is known. Meta published it in 2025 ([Mutation-Guided LLM-based Test Generation](https://arxiv.org/abs/2501.12862)), and a study on Python found that trying again after a failure matters ([Straubinger et al.](https://arxiv.org/abs/2503.08182)). This phase does not claim a new method. It adds bugs from real commits, free models, and rules fixed in advance.
