@@ -12,6 +12,7 @@ from ctm.backtest import Part, backtest, dataset_version, main_table
 from ctm.build import ShardError, build_shards, merge_repos
 from ctm.build import build as build_dataset
 from ctm.config import RepoConfig, load_config
+from ctm.gaps import draw
 from ctm.history import ensure_clone, first_parent_commits, sample_evenly
 from ctm.label import Cache
 from ctm.screen import commit_by_sha, read_records, report, run_screen, summarize
@@ -238,3 +239,18 @@ def tune_command(
     out.write_text(json.dumps(found, indent=1) + "\n", encoding="utf-8", newline="\n")
     for name, own in found["repos"].items():
         typer.echo(f"{name}: {own['chosen']}")
+
+
+@app.command("gaps")
+def gaps_command(
+    folder: Annotated[Path, typer.Argument(help="Dataset folder.")],
+    repo: Annotated[str, typer.Argument(help="Config name in repos/ or a path to a .toml file.")],
+    out: Annotated[Path, typer.Option(help="File for the bugs.")] = Path("data/gaps.json"),
+    work: Annotated[Path, typer.Option(help="Clone, work tree, environment.")] = Path(".work"),
+) -> None:
+    """Draw planted bugs that a repo's whole suite misses, for a model to write tests."""
+    ((cfg, clone),) = _repos(folder, [repo], work)
+    found = draw(folder, cfg, clone, work.resolve() / "gaps" / cfg.name, typer.echo)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(found, indent=1) + "\n", encoding="utf-8", newline="\n")
+    typer.echo(", ".join(f"{len(rows)} {name}" for name, rows in found["repos"][cfg.name].items()))
