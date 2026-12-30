@@ -261,6 +261,8 @@ The count may be small (tens per repo). It is reported as a sanity check, with t
 
 ## 13. LLM layer
 
+> The two uses below were dropped in Phase 6, see [phase-6.md](phase-6.md).
+
 The LLM is optional everywhere. With no key, everything works and text comes from templates.
 
 **Adapter.** One interface, providers tried in order: Groq, Gemini, OpenRouter free models, local Ollama, then off. Responses are cached on disk by prompt hash. Per-run call budget. Timeouts and rate-limit errors fall through to the next provider.

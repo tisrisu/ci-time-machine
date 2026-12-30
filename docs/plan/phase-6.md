@@ -21,6 +21,21 @@ This replaces the goal in [phases.md](phases.md#phase-6-llm-layer). The reasons 
 - **On networkx, bugs were only run against the test files that cover them,** and 134 were not run at all, because no test covers the line. Another test may catch some of the 559.
 - **Free limits are tight.** Groq's free plan allows 100 requests, 200,000 tokens a day and 8,000 tokens a minute per model (its rate limit page, 2026-12-27). At about 4,000 tokens per try that is some 50 tries a day.
 
+## Feasibility check (task 1, 2026-12-29): passed
+
+- **Old suites run without network.** For the oldest and the newest commit with an uncaught bug in each project, the whole suite ran outside and inside the container. Seven of the eight gave the same outcomes; tests with the clock time in their names were not matched. On the newest click commit 24 pager tests failed, because the image has no `less`. Only tests written by a model run in the container, so this does not matter.
+- **The container cost no time:** networkx took 75 and 92 seconds inside, 75 and 91 outside.
+- **The small model is fast enough.** Three practice bugs on GitHub's machines, one try each, at most 1,500 tokens per answer:
+
+| | Tokens in | Tokens out | Seconds per try | Cut off |
+|---|---|---|---|---|
+| Qwen3.5 4B | 195 to 3,940 | 824 to 1,500 | 156 to 233 | 1 of 3 |
+| Qwen3.5 9B | 195 to 3,940 | 201 to 1,500 | 67 to 648 | 1 of 3 |
+
+- At that speed 180 tries take 10 to 13 hours, split over several jobs.
+- Both models think aloud in comments, which uses up the limit on the answer. The prompt has to stop that.
+- The three functions used here are left out of the draw.
+
 ## Decisions
 
 - **60 bugs to score, 15 from each project, plus 12 others to write the prompt on.** Drawn with a fixed seed, one per function, no function in both groups. Type-only lines and code outside functions are left out before drawing. Each drawn bug is first run against the whole suite; one that is caught after all is replaced by the next in line.
@@ -47,7 +62,7 @@ This replaces the goal in [phases.md](phases.md#phase-6-llm-layer). The reasons 
 | # | Task | Files | Check |
 |---|---|---|---|
 | 1 | Feasibility: one old commit's suite in a container without network; tokens per try and speed of the small model on three practice bugs | workflow | numbers added to this file; if it fails, stop and rethink |
-| 2 | Draw the bugs; run them against the whole suite | `src/ctm/gaps.py`, `ctm gaps` | same seed, same bugs; no function in both groups; type-only lines left out |
+| 2 | Draw the bugs; run them against the whole suite, outside the container | `src/ctm/gaps.py`, `ctm gaps` | same seed, same bugs; no function in both groups; type-only lines left out |
 | 3 | Judge a test: pass, fail, pass, fail | `src/ctm/gaps.py`, using `run_suite` | refused: always fails, always passes, random, cannot be loaded, setup error, hangs, reads the source |
 | 4 | Model adapter: hosted, small, off; cache by bug, round, model and prompt; daily budget | `src/ctm/llm.py` | fake servers: timeout, 429, broken answer; no key means no request; stops at the budget and goes on the next day |
 | 5 | Prompt and rounds, tried out on the 12 only | `src/ctm/write_tests.py`, `.github/workflows/write-tests.yml` | whole run with a fake model; an assertion message reaches the next prompt; the job that runs tests has no secret and no network |

@@ -38,7 +38,7 @@ What each phase must achieve, how it is checked, and where it is committed. The 
 | 3 | Dataset at scale | Sharded builds on GitHub Actions; dataset v1 published; growth job proven | 1 week |
 | 4 | Policies and backtest | All baseline policies, oracle ceiling, splits, paired block bootstrap, leak guards, `docs/eval.md` v1 | 1.5 weeks |
 | 5 | Learned ranker | Deployable and upper-bound rankers with ablations; `docs/eval.md` v2 | 1 week |
-| 6 | LLM layer | Adapter with fallbacks; CI-log triage measured against a baseline; grounded explanations | 1 week |
+| 6 | Write the missing test | A model writes tests for planted bugs that no test caught; a program and the owner judge them | 1 week |
 | 7 | GitHub Action | `advise`, `order`, `gate`, shadow mode, fork-safe comments, threat model, demo repo | 2 weeks |
 | 8 | Dashboard | Static site with Pareto charts, commit explorer, dataset and methodology pages | 1.5 weeks |
 | 9 | Real failures and hardening | Real PR failures replayed; security review against the threat model; failure drills | 1 week |
@@ -237,6 +237,8 @@ Phases 1 to 5 are the core: they produce the dataset and the results. A first vi
 ---
 
 ## Phase 6: LLM layer
+
+> Replaced on 2026-12-29 by [phase-6.md](phase-6.md): a model writes the missing test. Measuring showed that log triage and explanations need no LLM. The first plan stays below for the record.
 
 **Goal.** LLM help where it earns its place, measured, and never required.
 

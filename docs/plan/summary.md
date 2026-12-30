@@ -61,7 +61,7 @@ Each phase is built, checked, tested against its own list, then committed. The n
 | 3 | Dataset at scale | Dataset v1 published, growth job proven | done, with v2.0 |
 | 4 | Policies and backtest | All strategies vs a ceiling, splits, leak guards, first eval | done |
 | 5 | Learned ranker | Deployable ML ranker compared honestly with ablations | done, `coverage` stays |
-| 6 | LLM layer | CI-log triage and grounded explanations, measured | not started |
+| 6 | Write the missing test | A model writes tests for planted bugs that no test caught ([plan](phase-6.md)) | in progress |
 | 7 | GitHub Action | Fork-safe comments on real PRs in a demo repo, threat model | not started |
 | 8 | Dashboard | Public site with charts and commit explorer | not started |
 | 9 | Real failures and hardening | Real bugs checked, security review | not started |
@@ -73,7 +73,7 @@ Each phase is built, checked, tested against its own list, then committed. The n
 |---|---|
 | 0 | Create the GitHub repo, confirm the license |
 | 3 | Make a free Hugging Face account and token |
-| 6 | Make free Groq and Gemini keys, install Ollama, label 100 CI logs (about 90 minutes) |
+| 6 | Make one free Groq key, start the workflow about once a day for up to five days, read the tests that worked (up to an hour) |
 | 7 | Create the demo repo, open and merge a few PRs, open one PR from a second account's fork |
 | 8 | Pick a visual direction from three mockups |
 | 10 | Choose voice-over or captions, choose where to post, approve all public text |
