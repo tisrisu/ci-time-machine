@@ -63,7 +63,7 @@ This replaces the goal in [phases.md](phases.md#phase-6-llm-layer). The reasons 
 |---|---|---|---|
 | 1 | Feasibility: one old commit's suite in a container without network; tokens per try and speed of the small model on three practice bugs | workflow | numbers added to this file; if it fails, stop and rethink |
 | 2 | Draw the bugs; run them against the whole suite, outside the container | `src/ctm/gaps.py`, `ctm gaps` | same seed, same bugs; no function in both groups; type-only lines left out |
-| 3 | Judge a test: pass, fail, pass, fail | `src/ctm/gaps.py`, using `run_suite` | refused: always fails, always passes, random, cannot be loaded, setup error, hangs, reads the source |
+| 3 | Judge a test: pass, fail, pass, fail | `src/ctm/judge.py`, using `run_suite` | refused: always fails, always passes, random, cannot be loaded, setup error, hangs, reads the source |
 | 4 | Model adapter: hosted, small, off; cache by bug, round, model and prompt; daily budget | `src/ctm/llm.py` | fake servers: timeout, 429, broken answer; no key means no request; stops at the budget and goes on the next day |
 | 5 | Prompt and rounds, tried out on the 12 only | `src/ctm/write_tests.py`, `.github/workflows/write-tests.yml` | whole run with a fake model; an assertion message reaches the next prompt; the job that runs tests has no secret and no network |
 | 6 | Commit the 60 bugs, both model names, the prompt and the rules above | `docs/eval-data/gaps.json` | committed before task 7 runs |
