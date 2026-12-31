@@ -25,7 +25,24 @@ SECONDS = 120  # for one run, inside the container
 MAX_CODE = 20_000
 # Ways to look at the code under test instead of using it. Only the obvious ones: a person reads
 # every test that works.
-READS_SOURCE = {"inspect", "ast", "dis", "tokenize", "linecache", "__file__", "__code__"}
+# `inspect` itself is fine: a test of a warning needs its own line number.
+INSPECTS = {
+    "ast",
+    "dis",
+    "tokenize",
+    "linecache",
+    "__file__",
+    "__code__",
+    "__defaults__",
+    "__kwdefaults__",
+    "getsource",
+    "getsourcelines",
+    "getsourcefile",
+    "findsource",
+    "getfile",
+    "signature",
+    "getfullargspec",
+}
 
 
 @dataclass(frozen=True)
@@ -105,8 +122,8 @@ def refuse(code: str) -> str | None:
         elif isinstance(node, ast.Import):
             used |= {a.name.split(".")[0] for a in node.names}
         elif isinstance(node, ast.ImportFrom):
-            used.add((node.module or "").split(".")[0])
-    return "reads the source code" if used & READS_SOURCE else None
+            used |= {(node.module or "").split(".")[0], *(a.name for a in node.names)}
+    return "inspects the code instead of using it" if used & INSPECTS else None
 
 
 def _run(room: Room, row: Row, code: str, folder: str, bug: bool) -> SuiteRun:

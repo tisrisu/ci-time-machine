@@ -47,7 +47,7 @@ PROMPT = """This is part of the module `{module}` of the Python package {repo}:
 Rules:
 - Write one pytest test function and the imports it needs.
 - Call the function above, or go through the public interface of the package.
-- Test what the code does. Do not read or inspect its source.
+- Test what the code does. Do not read its source or look at its signature.
 - Do not use the network.
 - Answer with one Python code block and nothing else. Do not explain, and do not write comments.
 

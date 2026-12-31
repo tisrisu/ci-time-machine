@@ -143,10 +143,17 @@ def test_every_run_gets_a_fresh_copy(room: Room) -> None:
     [
         ("def test_a(:", "is not Python"),
         ("x = 1", "holds no test"),
-        ("import inspect\ndef test_a(): pass", "reads the source code"),
-        ("from ast import parse\ndef test_a(): pass", "reads the source code"),
-        ("import tiny\ndef test_a(): open(tiny.__file__)", "reads the source code"),
-        ("import tiny\ndef test_a(): tiny.add.__code__", "reads the source code"),
+        (
+            "import inspect\ndef test_a(): inspect.getsource(1)",
+            "inspects the code instead of using it",
+        ),
+        (
+            "from inspect import signature as s\ndef test_a(): s(1)",
+            "inspects the code instead of using it",
+        ),
+        ("from ast import parse\ndef test_a(): pass", "inspects the code instead of using it"),
+        ("import tiny\ndef test_a(): open(tiny.__file__)", "inspects the code instead of using it"),
+        ("import tiny\ndef test_a(): tiny.add.__code__", "inspects the code instead of using it"),
         ("def test_a(): pass\n#" + "x" * MAX_CODE, "is too long"),
         ("def test_a(): pass\0", "is not Python"),
         ("def test_a(): " + "-" * 15_000 + "1", "is not Python"),
@@ -156,6 +163,10 @@ def test_refused_without_running(room: Room, code: str, reason: str) -> None:
     assert refuse(code) == reason
     assert judge(room, BUG, code, "tests").reason == reason
     assert not (room.slot / "run").exists()
+
+
+def test_a_test_may_ask_for_its_own_line() -> None:
+    assert refuse("import inspect\ndef test_a(): inspect.currentframe().f_lineno") is None
 
 
 def test_methods_count_as_tests() -> None:

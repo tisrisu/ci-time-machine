@@ -36,13 +36,27 @@ This replaces the goal in [phases.md](phases.md#phase-6-llm-layer). The reasons 
 - Both models think aloud in comments, which uses up the limit on the answer. The prompt has to stop that.
 - The three functions used here are left out of the draw.
 
+## Practice run (task 5, 2026-12-31)
+
+On the 12 practice bugs only. "Good" is the program's verdict.
+
+| | First try | Within three tries |
+|---|---|---|
+| Hosted model | 9 of 12 | 10 of 12 |
+| Hosted model, bug not named | 4 of 12 | |
+| Small model | 2 of 12 | 5 of 12 |
+
+- One of the hosted model's failures was a mistake of the filter: it turned down every use of `inspect`, also by a test that only asked for its own line number. Now it looks for the functions that read code or signatures.
+- A question and its answer took about 2,000 tokens, half of what was expected.
+- These numbers say nothing about the 60 bugs: there are few of them, and the rules were adjusted on them.
+
 ## Decisions
 
 - **60 bugs to score, 15 from each project, plus 12 others to write the prompt on.** Drawn with a fixed seed, one per function, no function in both groups. Type-only lines and code outside functions are left out before drawing. Each drawn bug is first run against the whole suite; one that is caught after all is replaced by the next in line.
 - **Main number: the share of all 60 for which the hosted model delivers a good test within three tries.** Bugs that nobody could catch stay in, so the number is lower than it could be, but it rests on no guess about which ones those are. It is an average over four projects that count the same, not the share of all uncaught bugs.
 - **A test is good if a program and a person agree.**
   - The program runs it on real code, bug, real code, bug, each time in a new process. The same test must pass, fail, pass, fail. An error while loading or setting up does not count as a failure, and neither does a timeout.
-  - The owner then reads it, without seeing which model wrote it, and says whether they would merge it. Tests that read the source code instead of using it are turned down. A filter catches the obvious ones first.
+  - The owner then reads it, without seeing which model wrote it, and says whether they would merge it. Tests that look at the source code or the signature instead of using the code are turned down. A filter catches the obvious ones first.
 - **The model sees** the function with the bug marked, its class header and `__init__`, the imports of its file, and one existing test as an example of style. After a failed try it sees that try and the shortened pytest output, assertion message included, but no earlier tries: prompt and answer have to fit into 8,000 tokens. A function over 6,000 characters loses its docstring and, if that is not enough, the lines far from the bug.
 - **Two models:** one hosted one on a free plan, which decides, and one small open one that runs on GitHub's machines without any key.
 - **One control:** the hosted model writes a test for the same function without being told the bug. It gets one try and is compared with the first try of the main run. This shows what naming the bug adds.
