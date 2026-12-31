@@ -43,7 +43,7 @@ This replaces the goal in [phases.md](phases.md#phase-6-llm-layer). The reasons 
 - **A test is good if a program and a person agree.**
   - The program runs it on real code, bug, real code, bug, each time in a new process. The same test must pass, fail, pass, fail. An error while loading or setting up does not count as a failure, and neither does a timeout.
   - The owner then reads it, without seeing which model wrote it, and says whether they would merge it. Tests that read the source code instead of using it are turned down. A filter catches the obvious ones first.
-- **The model sees** the function with the bug marked, its class header and `__init__`, the imports of its file, and one existing test as an example of style. After a failed try it sees the shortened pytest output, assertion message included.
+- **The model sees** the function with the bug marked, its class header and `__init__`, the imports of its file, and one existing test as an example of style. After a failed try it sees that try and the shortened pytest output, assertion message included, but no earlier tries: prompt and answer have to fit into 8,000 tokens. A function over 6,000 characters loses its docstring and, if that is not enough, the lines far from the bug.
 - **Two models:** one hosted one on a free plan, which decides, and one small open one that runs on GitHub's machines without any key.
 - **One control:** the hosted model writes a test for the same function without being told the bug. It gets one try and is compared with the first try of the main run. This shows what naming the bug adds.
 - **No classic test generator is run.** A published study already compared one (Pynguin) with language models on this task, and the models did better.
@@ -53,7 +53,7 @@ This replaces the goal in [phases.md](phases.md#phase-6-llm-layer). The reasons 
 
 - **Code written by a model runs only on GitHub's throwaway machines,** never on the owner's computer.
 - **It runs in a container without network,** with a fresh copy of the source each time and only the few environment variables it needs. Installing needs the network and happens before. A check in the workflow tries to open a connection and must fail.
-- **The key and that code never meet.** One job has the key and only talks to the model. Another runs the tests and has no key. Files passed between them are checked for size and shape.
+- **The key and that code never meet.** One job has the key and only talks to the model; it reads the projects' files but runs none of them. Another runs the tests and has no key. Files passed between them are checked for size and shape.
 - **Only code of these four public projects is sent.** For anyone else's code the feature stays off until they switch it on.
 - **Keys belong to the owner,** as a repository secret, never printed or cached.
 
@@ -65,7 +65,7 @@ This replaces the goal in [phases.md](phases.md#phase-6-llm-layer). The reasons 
 | 2 | Draw the bugs; run them against the whole suite, outside the container | `src/ctm/gaps.py`, `ctm gaps` | same seed, same bugs; no function in both groups; type-only lines left out |
 | 3 | Judge a test: pass, fail, pass, fail | `src/ctm/judge.py`, using `run_suite` | refused: always fails, always passes, random, cannot be loaded, setup error, hangs, reads the source |
 | 4 | Model adapter: hosted, small, off; cache by bug, round, model and prompt; daily budget | `src/ctm/llm.py` | fake servers: timeout, 429, broken answer; no key means no request; stops at the budget and goes on the next day |
-| 5 | Prompt and rounds, tried out on the 12 only | `src/ctm/write_tests.py`, `.github/workflows/write-tests.yml` | whole run with a fake model; an assertion message reaches the next prompt; the job that runs tests has no secret and no network |
+| 5 | Prompt and rounds, tried out on the 12 only | `src/ctm/write_tests.py`, `ctm write-tests`, `ctm judge-tests`, `.github/workflows/write-tests.yml` and `write-tests-round.yml` | whole run with a fake model; an assertion message reaches the next prompt; the job that runs tests has no secret and no network |
 | 6 | Commit the 60 bugs, both model names, the prompt and the rules above | `docs/eval-data/gaps.json` | committed before task 7 runs |
 | 7 | One scoring run per model, plus the control | `docs/eval-data/` | all answers stored; judging them again gives the same result |
 | 8 | Page for the owner to read the tests that worked | `scripts/review_page.py` | works offline, hides the model, every test has an answer |

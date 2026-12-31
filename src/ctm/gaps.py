@@ -32,26 +32,39 @@ TRIED = {
 }
 
 Check = Callable[[Row], tuple[str, list[str]]]
+Function = ast.FunctionDef | ast.AsyncFunctionDef
 
 
-def function_at(source: str, line: int) -> str | None:
-    """Name of the outermost function or method around a line; None for an overload."""
+def first_line(node: Function | ast.ClassDef) -> int:
+    return min([node.lineno, *(d.lineno for d in node.decorator_list)])
 
-    def search(body: Iterable[ast.AST], prefix: str) -> str | None:
+
+def find_function(source: str, line: int) -> tuple[list[ast.ClassDef], Function] | None:
+    """The outermost function or method around a line and its classes; None for an overload."""
+
+    def search(
+        body: Iterable[ast.AST], classes: list[ast.ClassDef]
+    ) -> tuple[list[ast.ClassDef], Function] | None:
         for node in body:
             if not isinstance(node, ast.stmt) or node.end_lineno is None:
                 continue
-            decorators = getattr(node, "decorator_list", [])
-            if not min([node.lineno, *(d.lineno for d in decorators)]) <= line <= node.end_lineno:
+            named = isinstance(node, Function | ast.ClassDef)
+            if not (first_line(node) if named else node.lineno) <= line <= node.end_lineno:
                 continue
-            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-                overload = any("overload" in ast.unparse(d) for d in decorators)
-                return None if overload else prefix + node.name
-            inner = f"{prefix}{node.name}." if isinstance(node, ast.ClassDef) else prefix
+            if isinstance(node, Function):
+                overload = any("overload" in ast.unparse(d) for d in node.decorator_list)
+                return None if overload else (classes, node)
+            inner = [*classes, node] if isinstance(node, ast.ClassDef) else classes
             return search(ast.iter_child_nodes(node), inner)
         return None
 
-    return search(ast.parse(source).body, "")
+    return search(ast.parse(source).body, [])
+
+
+def function_at(source: str, line: int) -> str | None:
+    """Name of the function that `find_function` finds, such as `Class.method`."""
+    found = find_function(source, line)
+    return ".".join(node.name for node in [*found[0], found[1]]) if found else None
 
 
 def plant(source: str, row: Row) -> str:

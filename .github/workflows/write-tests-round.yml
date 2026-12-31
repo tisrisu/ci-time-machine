@@ -1,0 +1,137 @@
+# One round of write-tests.yml: ask a model for tests, then run them.
+#
+# The first job has the key and runs nothing a model wrote. The second runs it, in a container
+# without network, and has no key. Both check the folder they get from the other.
+name: write-tests-round
+
+on:
+  workflow_call:
+    inputs:
+      model:
+        type: string
+        required: true
+      bugs:
+        type: string
+        required: true
+      first:
+        description: Start from the answers of the last run, not from the round before.
+        type: boolean
+        default: false
+    secrets:
+      GROQ_API_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash # with pipefail
+
+jobs:
+  write:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    permissions:
+      contents: read
+      actions: read # the answers of the last run
+    env:
+      MODEL: ${{ inputs.model }}
+      BUGS: ${{ inputs.bugs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+          version: "0.9.24"
+      - run: uv sync --locked --no-dev
+      - name: Fetch the answers of the last run
+        if: inputs.first
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p state
+          # Not from forks: anyone could upload a file of this name there.
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=state-$MODEL&per_page=100" --jq '
+            [.artifacts[] | select(.expired | not)
+              | select(.workflow_run.head_repository_id == .workflow_run.repository_id)]
+            | max_by(.created_at) | .workflow_run.id // empty')
+          if [ -n "$run" ]; then
+            gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "state-$MODEL" --dir state
+          fi
+          echo "from run: ${run:-none}, $(find state -name '*.json' | wc -l) files"
+      - name: Fetch the answers of the round before
+        if: ${{ !inputs.first }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: state-${{ inputs.model }}
+          path: state
+      - name: Start the small model
+        if: inputs.model == 'small'
+        env:
+          SERVER_URL: https://github.com/ggml-org/llama.cpp/releases/download/b13731/llama-b13731-bin-ubuntu-x64.tar.gz
+          SERVER_SHA256: c5bc6cea4854fb976cfe0c642f18802ed32f66dd6ba33f745b3f731beeb2d1db
+          MODEL_URL: https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/8d43d974efc48399cb58957ad49c8b26bf5a109c/Qwen3.5-4B-Q4_K_M.gguf
+          MODEL_SHA256: 217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
+        run: |
+          mkdir -p "$RUNNER_TEMP/llama"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 --proto '=https' -o server.tar.gz "$SERVER_URL"
+          echo "$SERVER_SHA256  server.tar.gz" | sha256sum --check
+          curl -fsSL --retry 3 --proto '=https' -o model.gguf "$MODEL_URL"
+          echo "$MODEL_SHA256  model.gguf" | sha256sum --check
+          tar -xzf server.tar.gz -C llama
+          server=$(find "$RUNNER_TEMP/llama" -name llama-server -type f)
+          LD_LIBRARY_PATH=$(dirname "$server") nohup "$server" --model model.gguf \
+            --host 127.0.0.1 --port 8080 --ctx-size 8192 --parallel 1 --reasoning off \
+            > server.log 2>&1 &
+          curl -fsS --retry 60 --retry-delay 5 --retry-all-errors http://127.0.0.1:8080/health \
+            || { tail -n 40 server.log; exit 1; }
+      - name: Ask for tests
+        timeout-minutes: 335 # the next run goes on from there
+        env:
+          GROQ_API_KEY: ${{ inputs.model == 'hosted' && secrets.GROQ_API_KEY || '' }}
+        run: |
+          uv run --no-sync ctm write-tests docs/eval-data/gaps.json state \
+            --model "$MODEL" --bugs "$BUGS" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() # an answer that is not kept has to be asked for again
+        with:
+          name: state-${{ inputs.model }}
+          path: state
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 90
+
+  judge:
+    needs: write
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+          version: "0.9.24"
+      - run: uv sync --locked --no-dev
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: state-${{ inputs.model }}
+          path: state
+      - name: Run the tests without network
+        run: |
+          uv run --no-sync ctm judge-tests docs/eval-data/gaps.json state \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: state-${{ inputs.model }}
+          path: state
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 90
