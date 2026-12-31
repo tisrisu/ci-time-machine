@@ -25,7 +25,7 @@ SECONDS = 120  # for one run, inside the container
 MAX_CODE = 20_000
 # Ways to look at the code under test instead of using it. Only the obvious ones: a person reads
 # every test that works.
-# `inspect` itself is fine: a test of a warning needs its own line number.
+# `inspect` itself and a test's own `__file__` are fine: a test of a warning needs its own place.
 INSPECTS = {
     "ast",
     "dis",
@@ -115,7 +115,7 @@ def refuse(code: str) -> str | None:
         return "holds no test"
     used: set[str] = set()
     for node in nodes:
-        if isinstance(node, ast.Name):
+        if isinstance(node, ast.Name) and node.id != "__file__":
             used.add(node.id)
         elif isinstance(node, ast.Attribute):
             used.add(node.attr)

@@ -12,12 +12,6 @@ on:
       bugs:
         type: choice
         options: [practice, score]
-  # Only the practice bugs, while the prompt is being written.
-  push:
-    branches: [phase-6-tests]
-    paths:
-      - .github/workflows/write-tests*.yml
-      - src/ctm/write_tests.py
 
 permissions:
   contents: read
@@ -35,7 +29,7 @@ jobs:
     uses: ./.github/workflows/write-tests-round.yml
     with:
       model: ${{ matrix.model }}
-      bugs: ${{ inputs.bugs || 'practice' }}
+      bugs: ${{ inputs.bugs }}
       first: true
     secrets: &key
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
@@ -46,7 +40,7 @@ jobs:
     uses: ./.github/workflows/write-tests-round.yml
     with: &next
       model: ${{ matrix.model }}
-      bugs: ${{ inputs.bugs || 'practice' }}
+      bugs: ${{ inputs.bugs }}
     secrets: *key
 
   round-3:

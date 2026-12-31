@@ -165,7 +165,8 @@ def test_refused_without_running(room: Room, code: str, reason: str) -> None:
     assert not (room.slot / "run").exists()
 
 
-def test_a_test_may_ask_for_its_own_line() -> None:
+def test_a_test_may_ask_for_its_own_place() -> None:
+    assert refuse("def test_a(): assert warning.filename == __file__") is None
     assert refuse("import inspect\ndef test_a(): inspect.currentframe().f_lineno") is None
 
 

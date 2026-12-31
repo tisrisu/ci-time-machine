@@ -42,13 +42,28 @@ On the 12 practice bugs only. "Good" is the program's verdict.
 
 | | First try | Within three tries |
 |---|---|---|
-| Hosted model | 9 of 12 | 10 of 12 |
-| Hosted model, bug not named | 4 of 12 | |
-| Small model | 2 of 12 | 5 of 12 |
+| Hosted model, run 1 | 9 of 12 | 10 of 12 |
+| Hosted model, run 2 | 10 of 12 | 11 of 12 |
+| Bug not named, run 1 and 2 | 4 and 3 of 12 | |
+| Small model, run 1 and 2 | 2 and 2 of 12 | 5 and 5 of 12 |
 
-- One of the hosted model's failures was a mistake of the filter: it turned down every use of `inspect`, also by a test that only asked for its own line number. Now it looks for the functions that read code or signatures.
+- Between the runs only one rule in the prompt changed. The answers still differ, even at temperature 0, so a difference of one or two bugs means little.
+- The bug that the hosted model missed in both runs was a mistake of the filter. It turned down every use of `inspect` in run 1 and of `__file__` in run 2, also by tests that only asked for their own line or file. Now it looks for the functions that read code or signatures, and for the `__file__` of something else. Whether those tests are good was not checked again.
 - A question and its answer took about 2,000 tokens, half of what was expected.
 - These numbers say nothing about the 60 bugs: there are few of them, and the rules were adjusted on them.
+
+## Fixed before scoring (task 6, 2026-12-31)
+
+Nothing below changes until all 60 bugs are scored. If something has to change, scoring starts again from the beginning, and the report says so.
+
+| | Where |
+|---|---|
+| The 60 bugs | `docs/eval-data/gaps.json` |
+| Hosted model: `openai/gpt-oss-120b` on Groq, temperature 0, medium reasoning, 3,000 tokens per answer | `MODELS` in `src/ctm/llm.py` |
+| Small model: Qwen3.5 4B, 4 bits per weight, temperature 0, 1,500 tokens per answer | the same, and the file's hash in `write-tests-round.yml` |
+| Prompt, what a failed try shows, three tries | `src/ctm/write_tests.py` |
+| Judge and filter | `src/ctm/judge.py` |
+| Main number, control, and what counts as success | [Decisions](#decisions) |
 
 ## Decisions
 
