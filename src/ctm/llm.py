@@ -9,6 +9,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -144,7 +145,8 @@ def _request(model: Model, messages: Sequence[Message]) -> Answer:
             }
         except urllib.error.HTTPError as error:
             detail = error.read(500).decode("utf-8", "replace")
-            trouble = f"status {error.code}: {detail}"
+            # The log is public; the provider names the account in some errors.
+            trouble = f"status {error.code}: {re.sub(r'org_\w+', 'org_***', detail)}"
             if key:
                 trouble = trouble.replace(key, "***")
             if error.code == 429:
@@ -163,13 +165,18 @@ def _request(model: Model, messages: Sequence[Message]) -> Answer:
     raise Stopped(f"{model.name}: {trouble}")
 
 
-def ask(model: Model, messages: Sequence[Message], bug: str, attempt: int, store: Path) -> Answer:
-    """The model's answer for one try at one bug, from `store` if it is there."""
+def place(model: Model, messages: Sequence[Message], bug: str, attempt: int, store: Path) -> Path:
+    """The file for the answer to exactly this question."""
     parts = [model.name, model.answer_tokens, dict(model.settings), bug, attempt]
     key = json.dumps([*parts, [dict(m) for m in messages]], sort_keys=True)
     digest = hashlib.sha256(key.encode()).hexdigest()[:16]
-    folder = store / model.name.replace("/", "_")
-    path = folder / f"{bug}-{attempt}-{digest}.json"
+    return store / model.name.replace("/", "_") / f"{bug}-{attempt}-{digest}.json"
+
+
+def ask(model: Model, messages: Sequence[Message], bug: str, attempt: int, store: Path) -> Answer:
+    """The model's answer for one try at one bug, from `store` if it is there."""
+    path = place(model, messages, bug, attempt, store)
+    folder = path.parent
     if path.exists():
         return json.loads(path.read_text(encoding="utf-8"))
     _wait_for_budget(model, folder, messages)

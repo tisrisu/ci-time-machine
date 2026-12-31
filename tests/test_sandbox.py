@@ -1,5 +1,7 @@
 """Code written by a model runs in a container without network, secrets or the owner's rights."""
 
+import os
+import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -27,6 +29,8 @@ def test_the_container_has_no_network_and_no_rights(tmp_path: Path) -> None:
         "--security-opt no-new-privileges",
         "--pids-limit",
         "--memory",
+        "--ulimit fsize=",
+        "--log-driver none",
         "--user",
     ):
         assert limit in joined
@@ -60,6 +64,15 @@ def test_the_time_limit_also_holds_inside(tmp_path: Path) -> None:
     # Killing the docker command on the outside leaves the container running.
     cmd = words(tmp_path)
     assert cmd[cmd.index(IMAGE) + 1 :][:3] == ["timeout", "--signal=KILL", "30"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs sh and tail")
+def test_only_the_end_of_the_output_comes_out(tmp_path: Path) -> None:
+    code = "import sys; print('x' * 200_000); print('end', file=sys.stderr)"
+    cmd = in_container(tmp_path, tmp_path, tmp_path, tmp_path, {}, 30)([sys.executable, "-c", code])
+    inside = cmd[cmd.index(IMAGE) + 1 :]
+    done = subprocess.run(inside, capture_output=True, text=True, check=True)
+    assert len(done.stdout) == 100_000 and done.stdout.endswith("end\n")
 
 
 def test_a_suite_runs_through_the_wrapper(tmp_path: Path) -> None:

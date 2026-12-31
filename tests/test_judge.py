@@ -1,5 +1,6 @@
 """A written test is good only if it passes, fails, passes, fails: real code, bug, twice."""
 
+import os
 import shutil
 import sys
 from dataclasses import replace
@@ -80,8 +81,8 @@ def test_refused(room: Room, code: str, reason: str, shown: str) -> None:
     ("order", "reason"),
     [
         ("11", "passes with the bug"),
-        ("100", "not the same every time"),
-        ("1011", "not the same every time"),
+        ("100", "is not the same every time"),
+        ("1011", "is not the same every time"),
     ],
 )
 def test_a_test_that_changes_its_mind(room: Room, tmp_path: Path, order: str, reason: str) -> None:
@@ -100,6 +101,30 @@ def test_a_test_that_hangs(room: Room) -> None:
     quick = Room(RepoConfig(name="tiny", url="u", timeout=8), room.python, "src", room.slot, list)
     verdict = judge(quick, BUG, "def test_a():\n    while True: pass\n", "tests")
     assert (verdict.good, verdict.reason) == (False, "does not finish")
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        "p.write_text('<testsuites><testcase time=\\'x\\'/></testsuites>')",
+        "p.write_text('<?xml version=\\'1.0\\' encoding=\\'nope\\'?><a/>')",
+        "p.unlink(); p.mkdir()",
+        pytest.param(
+            "p.unlink(); os.mkfifo(p)",
+            marks=pytest.mark.skipif(os.name == "nt", reason="no pipes in folders"),
+        ),
+        "p.unlink(); d = p.parent / 'locked'; d.mkdir(); (d / 'a').touch(); d.chmod(0)",
+    ],
+)
+def test_a_spoiled_report_stops_nothing(room: Room, spoil: str) -> None:
+    # pytest writes its report before `atexit` runs.
+    code = (
+        "import atexit, os\nfrom pathlib import Path\np = Path('../junit.xml').resolve()\n\n"
+        f"def spoil():\n    {spoil}\n\natexit.register(spoil)\n\ndef test_a(): pass\n"
+    )
+    verdict = judge(room, BUG, code, "tests")
+    assert (verdict.good, verdict.reason) == (False, "does not finish")
+    assert judge(room, BUG, GOOD, "tests").good
 
 
 def test_every_run_gets_a_fresh_copy(room: Room) -> None:
@@ -124,6 +149,7 @@ def test_every_run_gets_a_fresh_copy(room: Room) -> None:
         ("import tiny\ndef test_a(): tiny.add.__code__", "reads the source code"),
         ("def test_a(): pass\n#" + "x" * MAX_CODE, "is too long"),
         ("def test_a(): pass\0", "is not Python"),
+        ("def test_a(): " + "-" * 15_000 + "1", "is not Python"),
     ],
 )
 def test_refused_without_running(room: Room, code: str, reason: str) -> None:

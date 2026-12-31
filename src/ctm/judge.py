@@ -6,6 +6,7 @@ test cannot change what the next one sees.
 """
 
 import ast
+import os
 import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -48,11 +49,22 @@ class Verdict:
     output: str = ""  # the end of what pytest printed
 
 
+def _remove(folder: Path) -> None:
+    """Delete a folder that a test could write to, even if it took away the rights to do so."""
+    if not folder.exists():
+        return
+    folder.chmod(0o700)
+    for parent, names, _ in os.walk(folder):
+        for name in names:
+            if not (Path(parent) / name).is_symlink():
+                (Path(parent) / name).chmod(0o700)
+    shutil.rmtree(folder)
+
+
 def set_up(clone: Path, cfg: RepoConfig, commit: Commit, slot: Path) -> Room | None:
     """Install a commit; needs the network. None if that fails."""
     run, clean = slot / "run", slot / "clean"
-    if run.exists():  # a copy without `.git` from an earlier run
-        shutil.rmtree(run)
+    _remove(run)  # a copy without `.git` from an earlier run
     git(clone, "worktree", "prune")
     # Installed where the tests will run: an editable install remembers the path.
     tree = worktree(clone, run / "tree", commit.sha)
@@ -80,7 +92,7 @@ def refuse(code: str) -> str | None:
         return "is too long"
     try:
         nodes = list(ast.walk(ast.parse(code)))
-    except (SyntaxError, ValueError, RecursionError):
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return "is not Python"
     if not any(isinstance(n, ast.FunctionDef) and n.name.startswith("test") for n in nodes):
         return "holds no test"
@@ -99,8 +111,7 @@ def refuse(code: str) -> str | None:
 
 def _run(room: Room, row: Row, code: str, folder: str, bug: bool) -> SuiteRun:
     run = room.slot / "run"
-    if run.exists():
-        shutil.rmtree(run)
+    _remove(run)
     tree = run / "tree"
     shutil.copytree(room.slot / "clean", tree, symlinks=True)
     (run / "pytest.ini").touch()  # as in `worktree`: stops the search for settings here
@@ -132,13 +143,15 @@ def judge(room: Room, row: Row, code: str, folder: str) -> Verdict:
             # A file that cannot be loaded is reported without a module: "::tests.test_x".
             loaded = any(not t.startswith("::") for t in real.results)
             reason = "fails on the real code" if loaded else "cannot be loaded"
-            return Verdict(False, "not the same every time" if again else reason, real.output_tail)
+            return Verdict(
+                False, "is not the same every time" if again else reason, real.output_tail
+            )
         bug = _run(room, row, code, folder, bug=True)
         if bug.status != "ok":
             return Verdict(False, "does not finish with the bug", bug.output_tail)
         failed = {t for t, r in bug.results.items() if r.outcome == "failed"} & real.results.keys()
         if again and not failed & caught:
-            return Verdict(False, "not the same every time", bug.output_tail)
+            return Verdict(False, "is not the same every time", bug.output_tail)
         if not failed:
             reason = "breaks with the bug" if bug.count("error") else "passes with the bug"
             return Verdict(False, reason, bug.output_tail)

@@ -27,14 +27,18 @@ def in_container(
     options = ["--rm", "--init", "--network", "none", "--read-only", "--tmpfs", "/tmp:exec"]
     options += ["--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
     options += ["--pids-limit", "512", "--memory", "6g", "--user", f"{uid}:{gid}"]
+    # An endless loop that prints or writes must not fill the disk: 100 MB per file, no log.
+    options += ["--ulimit", "fsize=100000000", "--log-driver", "none"]
     for folder, mode in ((slot, ""), (venv, ":ro"), (pythons, ":ro")):
         options += ["--volume", f"{folder}:{folder}{mode}"]
     for name, value in {"HOME": "/tmp", "LANG": "C.UTF-8", **env}.items():
         options += ["--env", f"{name}={value}"]
     # Killing `docker run` leaves the container running, so the limit is set inside as well.
     limit = ["timeout", "--signal=KILL", str(timeout)]
+    # Only the end of what it prints comes out.
+    tail = ["sh", "-c", '"$@" 2>&1 | tail -c 100000', "sh"]
 
     def wrap(cmd: Sequence[str]) -> list[str]:
-        return ["docker", "run", *options, "--workdir", str(tree), IMAGE, *limit, *cmd]
+        return ["docker", "run", *options, "--workdir", str(tree), IMAGE, *limit, *tail, *cmd]
 
     return wrap

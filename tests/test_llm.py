@@ -110,11 +110,15 @@ def test_everything_that_matters_is_part_of_the_name(server: Server, tmp_path: P
 
 
 def test_the_key_is_never_stored_or_shown(server: Server, tmp_path: Path) -> None:
-    server.answers = [(200, {}, reply()), (401, {}, {"error": {"message": f"bad key {KEY}"}})]
+    server.answers = [
+        (200, {}, reply()),
+        (401, {}, {"error": {"message": f"bad key {KEY} of org_01ab"}}),
+    ]
     ask(server.model, PROMPT, "bug1", 1, tmp_path)
     with pytest.raises(Stopped) as error:
         ask(server.model, PROMPT, "bug2", 1, tmp_path)
     assert "401" in str(error.value) and "bad key" in str(error.value)
+    assert "org_01ab" not in str(error.value)
     assert KEY not in str(error.value) and KEY not in repr(server.model)
     assert all(KEY not in f.read_text() for f in tmp_path.rglob("*.json"))
 
