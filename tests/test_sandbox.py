@@ -68,7 +68,7 @@ def test_the_time_limit_also_holds_inside(tmp_path: Path) -> None:
 
 @pytest.mark.skipif(os.name == "nt", reason="needs sh and tail")
 def test_only_the_end_of_the_output_comes_out(tmp_path: Path) -> None:
-    code = "import sys; print('x' * 200_000); print('end', file=sys.stderr)"
+    code = "import sys; print('x' * 200_000, flush=True); print('end', file=sys.stderr)"
     cmd = in_container(tmp_path, tmp_path, tmp_path, tmp_path, {}, 30)([sys.executable, "-c", code])
     inside = cmd[cmd.index(IMAGE) + 1 :]
     done = subprocess.run(inside, capture_output=True, text=True, check=True)
