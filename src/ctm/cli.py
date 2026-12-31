@@ -2,8 +2,9 @@
 
 import json
 import re
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import typer
 
@@ -12,11 +13,15 @@ from ctm.backtest import Part, backtest, dataset_version, main_table
 from ctm.build import ShardError, build_shards, merge_repos
 from ctm.build import build as build_dataset
 from ctm.config import RepoConfig, load_config
+from ctm.dataset import Row
+from ctm.gaps import draw
 from ctm.history import ensure_clone, first_parent_commits, sample_evenly
 from ctm.label import Cache
+from ctm.llm import MODELS
 from ctm.screen import commit_by_sha, read_records, report, run_screen, summarize
 from ctm.shards import plan_shards, planned_commits
 from ctm.validate import validate as find_problems
+from ctm.write_tests import ask_all, check_state, judge_all
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
@@ -238,3 +243,52 @@ def tune_command(
     out.write_text(json.dumps(found, indent=1) + "\n", encoding="utf-8", newline="\n")
     for name, own in found["repos"].items():
         typer.echo(f"{name}: {own['chosen']}")
+
+
+@app.command("gaps")
+def gaps_command(
+    folder: Annotated[Path, typer.Argument(help="Dataset folder.")],
+    repo: Annotated[str, typer.Argument(help="Config name in repos/ or a path to a .toml file.")],
+    out: Annotated[Path, typer.Option(help="File for the bugs.")] = Path("data/gaps.json"),
+    work: Annotated[Path, typer.Option(help="Clone, work tree, environment.")] = Path(".work"),
+) -> None:
+    """Draw planted bugs that a repo's whole suite misses, for a model to write tests."""
+    ((cfg, clone),) = _repos(folder, [repo], work)
+    found = draw(folder, cfg, clone, work.resolve() / "gaps" / cfg.name, typer.echo)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(found, indent=1) + "\n", encoding="utf-8", newline="\n")
+    typer.echo(", ".join(f"{len(rows)} {name}" for name, rows in found["repos"][cfg.name].items()))
+
+
+def _bugs(gaps: Path, groups: Sequence[str]) -> list[tuple[RepoConfig, Row]]:
+    repos = json.loads(gaps.read_text(encoding="utf-8"))["repos"]
+    configs = {name: load_config(name) for name in repos}
+    return [(configs[n], row) for n, found in repos.items() for g in groups for row in found[g]]
+
+
+@app.command("write-tests")
+def write_tests_command(
+    gaps: Annotated[Path, typer.Argument(help="File from `ctm gaps`.")],
+    state: Annotated[Path, typer.Argument(help="Folder with the answers and verdicts so far.")],
+    model: Annotated[Literal["hosted", "small"], typer.Option()],
+    bugs: Annotated[Literal["practice", "score"], typer.Option()],
+    work: Annotated[Path, typer.Option(help="Clones, work trees.")] = Path(".work"),
+) -> None:
+    """Ask a model for the next test for every bug that needs one. Runs none of them."""
+    check_state(state)
+    rows = _bugs(gaps, [bugs])
+    # The control only for the hosted model, which decides.
+    if not ask_all(MODELS[model], rows, state, work.resolve(), model == "hosted", typer.echo):
+        raise typer.Exit(1)
+
+
+@app.command("judge-tests")
+def judge_tests_command(
+    gaps: Annotated[Path, typer.Argument(help="File from `ctm gaps`.")],
+    state: Annotated[Path, typer.Argument(help="Folder with the answers and verdicts so far.")],
+    work: Annotated[Path, typer.Option(help="Clones, environments.")] = Path(".work"),
+) -> None:
+    """Run every answer that has no verdict yet, in a container. Linux with Docker only."""
+    check_state(state)
+    if not judge_all(_bugs(gaps, ["score", "practice"]), state, work.resolve(), typer.echo):
+        raise typer.Exit(1)

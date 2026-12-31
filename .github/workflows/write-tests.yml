@@ -1,0 +1,51 @@
+name: write-tests
+
+# Phase 6, see docs/plan/phase-6.md: a model writes tests for planted bugs that no test caught.
+# Up to three tries per bug. A run that reaches the daily limit of the free plan stops, and the
+# next one goes on from there.
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        type: choice
+        options: [both, hosted, small]
+      bugs:
+        type: choice
+        options: [practice, score]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: write-tests # two runs at once would each miss the other's answers
+
+jobs:
+  round-1:
+    strategy: &models
+      fail-fast: false
+      matrix:
+        model: ${{ fromJSON(inputs.model == 'hosted' && '["hosted"]' || inputs.model == 'small' && '["small"]' || '["hosted", "small"]') }}
+    uses: ./.github/workflows/write-tests-round.yml
+    with:
+      model: ${{ matrix.model }}
+      bugs: ${{ inputs.bugs }}
+      first: true
+    secrets: &key
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+
+  round-2:
+    needs: round-1
+    strategy: *models
+    uses: ./.github/workflows/write-tests-round.yml
+    with: &next
+      model: ${{ matrix.model }}
+      bugs: ${{ inputs.bugs }}
+    secrets: *key
+
+  round-3:
+    needs: round-2
+    strategy: *models
+    uses: ./.github/workflows/write-tests-round.yml
+    with: *next
+    secrets: *key

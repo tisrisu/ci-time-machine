@@ -7,7 +7,7 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -17,6 +17,7 @@ from ctm.config import RepoConfig
 # endless list used up all memory, and the machine died with the whole shard's work.
 # It limits data, not address space: networkx's threads reserve over 4 GB and use 0.5.
 MEMORY_LIMIT = 4 * 1024**3
+MAX_REPORT = 100_000_000  # bytes
 
 # Worst outcome wins when one test id appears more than once (e.g. a teardown error).
 _RANK = {"passed": 0, "skipped": 1, "failed": 2, "error": 3}
@@ -55,7 +56,7 @@ class SuiteRun:
 
 
 def parse_junit(path: Path) -> dict[str, TestResult]:
-    # The report is written by our own pytest run, not untrusted input.
+    # Tests can change the report of their own run. `run_suite` checks size and kind first.
     results: dict[str, TestResult] = {}
     for case in ET.parse(path).getroot().iter("testcase"):
         test_id = f"{case.get('classname', '')}::{case.get('name', '')}"
@@ -149,9 +150,11 @@ def run_suite(
     pythonpath: str | None = None,
     extra_args: Sequence[str] = (),
     env: Mapping[str, str] | None = None,
+    wrap: Callable[[Sequence[str]], list[str]] = list,
 ) -> SuiteRun:
+    """`wrap` can put the command inside another one, such as a container."""
     junit.unlink(missing_ok=True)
-    cmd = pytest_command(python, cfg, workdir, junit) + list(extra_args)
+    cmd = wrap(pytest_command(python, cfg, workdir, junit) + list(extra_args))
     t0 = time.perf_counter()
     try:
         proc = run_tree(
@@ -164,11 +167,13 @@ def run_suite(
         return SuiteRun("timeout", None, time.perf_counter() - t0)
     wall = time.perf_counter() - t0
     tail = (proc.stdout + proc.stderr)[-2000:]
-    if not junit.exists():
-        return SuiteRun("no-report", proc.returncode, wall, output_tail=tail)
     try:
-        results = parse_junit(junit)
-    except ET.ParseError:  # pytest died while it wrote the report, e.g. at the memory limit
+        # Not a pipe, which would block, or a link to something else.
+        usable = junit.is_file() and not junit.is_symlink() and junit.stat().st_size <= MAX_REPORT
+        results = parse_junit(junit) if usable else None
+    except (ET.ParseError, ValueError, LookupError, OSError):
+        results = None  # e.g. pytest died at the memory limit while it wrote the report
+    if results is None:
         return SuiteRun("no-report", proc.returncode, wall, output_tail=tail)
     return SuiteRun("ok", proc.returncode, wall, results, tail)
 
